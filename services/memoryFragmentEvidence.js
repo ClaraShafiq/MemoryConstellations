@@ -205,6 +205,11 @@ function enqueueDirect(db, fragmentId, priority) {
         inputRevision: evidence.revision, inputHash: evidence.input_hash,
         priority: Math.max(Number(priority) || 0, protocol.LIVE_JOB_PRIORITY),
     });
+    protocol.enqueueJob(db, {
+        stage: 'possession_sync', targetType: 'fragment', targetId: evidence.id,
+        inputRevision: evidence.revision, inputHash: evidence.input_hash,
+        priority: Math.max(Number(priority) || 0, protocol.LIVE_JOB_PRIORITY),
+    });
     return evidence;
 }
 

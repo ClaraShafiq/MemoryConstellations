@@ -14,7 +14,7 @@ async function main() {
     const codex = require('../services/memoryCodexExecutor');
     const { config } = require('../services/memoryConfig');
 
-    assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 125);
+    assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 126);
     db.prepare("INSERT OR IGNORE INTO chats(id,name) VALUES(1,'Lane Contract Test')").run();
 
     const addMessage = (content, timestamp) => Number(db.prepare(`INSERT INTO messages(
@@ -87,7 +87,7 @@ async function main() {
     assert.equal(require('../services/cognitiveModel').getModelContext(), '');
     assert.equal((await require('../services/cognitiveModel').runUserModelCycle()).reason, 'modern_memory_protocol');
 
-    console.log(JSON.stringify({ ok: true, schema: 125, live_priority: protocol.LIVE_JOB_PRIORITY,
+    console.log(JSON.stringify({ ok: true, schema: 126, live_priority: protocol.LIVE_JOB_PRIORITY,
         backfill_priority: protocol.BACKFILL_JOB_PRIORITY, model_calls_for_stale_fragment: modelCalls }));
 }
 

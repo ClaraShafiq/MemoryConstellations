@@ -21,6 +21,7 @@
 - `MEMORY_DAILY_MODEL_CALL_LIMIT`：所有角色的每日调用兜底上限。
 - `MEMORY_SCRIBE_DAILY_CALL_LIMIT`：Scribe 独立上限。
 - `MEMORY_MAINTENANCE_DAILY_CALL_LIMIT`：客观维护 Agent 独立上限。
+- `MEMORY_VECTOR_QUERY_TIMEOUT_MS`：verified 召回等待向量候选的上限，默认 600ms，限制为 100–5000ms。
 - `ALLOW_MEMORY_CODEX_CLI=1`：显式允许 Codex CLI 运行期适配器。
 - `MEMORY_CODEX_ISOLATED_CWD`：Codex CLI 的隔离只读工作目录；启用适配器时必需。
 - `MEMORY_CODEX_EXECUTABLE`：可选 Codex 可执行文件名，默认 `codex`。
@@ -81,7 +82,7 @@ DB_PATH=./memory_constellations.db npm run memory:health:repair -- --execute
 
 Scribe 必须输出可独立消费的最小完整语义观察、合法主体、闭集 domain/时间状态和逐字引文；同一表达批次不能仅因句子、domain 或时间状态不同而机械切碎。结构化维护者必须实现 `propose({ job, input })` 并返回 allowlist action。人格写作者必须独占非空第一人称 Judgment。聊天主模型只消费发布后的聊天包。
 
-v125 的运行时维护从 `fragment_classification` 开始，不再调度 Claim Review、Duty 或 Recovery。适配器收到的是宿主已校验逐字来源的 Fragment 证据快照；它只能返回 allowlist 中的分类、节点审核和发布 action。
+v126 的运行时维护从 `fragment_classification` 和 `possession_sync` 开始，不再调度 Claim Review、Duty 或 Recovery。适配器收到的是宿主已校验逐字来源的 Fragment 证据快照；它只能返回 allowlist 中的分类、节点审核、持有物同步和发布 action。
 
 `input` 是宿主从正式表生成的最小只读快照，不包含任意 SQL 能力。无论模型或 IDE 如何替换，都不能绕过证据指纹、revision/CAS、租约、预算、producer role 和唯一写入者校验。
 

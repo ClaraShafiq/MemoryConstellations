@@ -252,6 +252,7 @@ async function query(db, text, limit = 8, { transport = require('./memory').chro
         min_similarity: 0.15, collection_name: COLLECTION });
     const ids = response.ids?.[0] || [];
     const metadata = response.metadatas?.[0] || [];
+    const distances = response.distances?.[0] || [];
     const rows = [];
     for (let i = 0; i < ids.length; i++) {
         const receipt = db.prepare(`SELECT * FROM memory_vector_projection
@@ -262,7 +263,8 @@ async function query(db, text, limit = 8, { transport = require('./memory').chro
             || Number(meta.revision) !== Number(receipt.revision)) continue;
         const row = db.prepare('SELECT * FROM memory_search_projection WHERE projection_key=?').get(receipt.projection_key);
         if (row && require('./memoryReadPolicy').projectionCurrent(db, row)) rows.push({ ...row,
-            text: protocol.decrypt(row.text_enc), metadata: JSON.parse(row.metadata_json) });
+            text: protocol.decrypt(row.text_enc), metadata: JSON.parse(row.metadata_json),
+            vector_distance: Number.isFinite(Number(distances[i])) ? Number(distances[i]) : null });
     }
     return rows;
 }

@@ -32,7 +32,7 @@ Scribe 会先把同一聊天、同一说话者、同一时间戳的相邻消息�
 
 观察正文不得只剩没有对象的动作，也不得把具体解释退化为“某件事”“奇怪的东西”等含糊占位。一个 entry 对同一消息只能保留一条 evidence；多个精确片段由宿主收拢为覆盖它们的最小连续逐字引文，无法精确定位则 fail-closed。关系不安与对方的具体回应可作为一个 `interaction` 单元保留双方证据；公共主体闭集无法由单一对象代表整段互动时使用 `unknown`，不据此推断关系标签。
 
-提取成功直接写入 active/quoted Fragment，并以结构化 `observation_json` 保存主体、domain、时间和逐字来源；随后排入 `fragment_classification`。提取失败不会写 Fragment 或成功游标。同一游标连续稳定失败时，批量依次从 60 缩到 30、15；15 仍失败后冷却一小时。成功推进后恢复正常批量。
+提取成功直接写入 active/quoted Fragment，并以结构化 `observation_json` 保存主体、domain、时间和逐字来源；随后并行排入 `fragment_classification` 与 `possession_sync`。提取失败不会写 Fragment 或成功游标。同一游标连续稳定失败时，批量依次从 60 缩到 30、15；15 仍失败后冷却一小时。成功推进后恢复正常批量。
 
 `WORLD_CONTEXT` 不再是硬编码私人 persona。`worldContext.js` 提供可替换 provider；公共默认只描述 user/assistant 的通用边界。
 
@@ -58,6 +58,14 @@ Classification 与后续 Node Review 继承原 job priority。来源变化或不
 `POST /api/memory/corrections` 只接收消息 ID、逐字引文、纠正文和可选目标 Fragment/兼容证据 ID。`memoryCorrection.js` 将其保存为收件箱 receipt 并排入实时审查车道。
 
 对话角色不能直接改成品 Profile。审查通过后，宿主创建 domain=`correction` 的新 active/quoted Fragment，并以 CAS 让旧证据锚失效。Facts/Status 的 `revise` 或 `withdraw` 必须引用 correction 证据；未被操作的字段项原样保留。
+
+## Active Possessions
+
+`memoryPossessions.js` 是面向“当前仍在役、排他且可替换的实体设备/器材”的轻量状态层，不替代 Fragment、Episode 或 Profile。消耗品、收藏、普通配件、服务、虚构物和第三方持有物不进入该层。
+
+每张卡使用稳定 `slot_key` 表示角色槽位而不是产品名；数据库以 partial unique index 保证同一 scope/slot 同时最多一张 active 卡。模型只能在当前 Fragment 与宿主给出的 active 卡闭集中提出 `ignore/create/update/replace/retire`。宿主重验主体/domain、来源指纹、Fragment revision/input hash、目标卡 revision/input hash 和候选 ID。`replace` 在同一事务内先退役旧卡、再建立新卡，并用 `superseded_by` 保留链路。
+
+卡片保存来源证据锚的 revision 与 fingerprint。任一来源变化会让卡片立即不可读；SQL 投影与向量 receipt 随后由确定性刷新移除。迁移只排入低优先级回补任务，不从旧正文自动猜测当前状态，也不携带任何部署数据。
 
 ## 星座
 
@@ -115,7 +123,7 @@ Classification 与后续 Node Review 继承原 job priority。来源变化或不
 
 ## SQL、向量与 verified 门禁
 
-`memorySearchProjection.js` 只投影可读 Fragment 证据、已发布 Episode/Saga 和非空 Profile 字段。每个 projection key 带 revision 与 source hash。SQL 搜索和向量命中在返回前都会重新核验来源、职责、Node 归属和字段输入是否仍为当前值。
+`memorySearchProjection.js` 只投影可读 Fragment 证据、Active Possessions、已发布 Episode/Saga 和非空 Profile 字段。每个 projection key 带 revision 与 source hash。SQL 搜索和向量命中在返回前都会重新核验来源、职责、Node 归属和字段输入是否仍为当前值。
 
 `memoryVectorProjection.js` 为每次 upsert/delete 保存租约、尝试次数和 acknowledged receipt。Chroma 使用独立 collection `memory_constellations_verified`；远端对象的 `projection_key / revision / source_hash` 必须与 SQL manifest 一致。查询结果也会再次按本地 receipt 过滤。
 
@@ -126,7 +134,7 @@ Classification 与后续 Node Review 继承原 job priority。来源变化或不
 3. 消费：`memoryReadMode.get()` 每次确认 release 仍 ready；若 requested=verified 但门禁失效，则 effective=`blocked`，读取接口 fail-closed；
 4. `rollback`：只有显式 rollback 才恢复 legacy，不删除现代发布历史。
 
-`memoryChatPacket.js` 最终生成有长度上限并带 revision/input hash 的注入包。`/api/recall` 先读取当前 SQL 发布物，向量查询最多等待 300ms；向量不可达不会阻塞 SQL 召回。maintenance running 只描述写入链；只有有效 read mode 为 verified 才表示聊天消费者正在读取现代发布物。
+`memoryChatPacket.js` 最终生成有长度上限并带 revision/input hash 的注入包。`/api/recall` 对 SQL 与向量各自扩展候选，再用 reciprocal-rank fusion 统一排序；语义候选不再因 SQL 先占满 limit 被整体否决。仅在查询没有明确数字日期时使用很小的 90 天半衰期新鲜度加分。向量默认最多等待 600ms，可配置在 100–5000ms；不可达时仍返回 SQL 候选。maintenance running 只描述写入链；只有有效 read mode 为 verified 才表示聊天消费者正在读取现代发布物。
 
 ## 派生状态健康与确定性修复
 
@@ -142,7 +150,7 @@ Classification 与后续 Node Review 继承原 job priority。来源变化或不
 
 `memoryVectorProjection.js` 同时核验 upsert 和 delete receipt，并分页列出 verified 专用 collection 的 ID，因此能发现远端缺失、metadata 陈旧、应删除仍存在以及无本地来源的多余向量。release prepare 会阻止过期租约、未完成 receipt 和正在运行的维护批次；prepare 结果在激活前还有短时有效期。
 
-`memoryProjectionReconciler.js` 只从活跃 Fragment 证据、旧 ID 账本、Episode、Saga、Profile publication 重建 SQL 搜索投影，再按 revision/source hash 安排向量操作。它不调用模型，也不从旧 FTS 或旧向量库反向制造事实。修复命令默认 dry-run，必须显式 `--execute` 才写入。
+`memoryProjectionReconciler.js` 只从活跃 Fragment 证据、旧 ID 账本、Active Possessions、Episode、Saga、Profile publication 重建 SQL 搜索投影，再按 revision/source hash 安排向量操作。它不调用模型，也不从旧 FTS 或旧向量库反向制造事实。修复命令默认 dry-run，必须显式 `--execute` 才写入。
 
 旧 FTS 和现代检索不会合并为双权威：legacy 模式下检查并以 active Fragment/legacy Memory 重建旧 FTS；modern 模式下旧索引标记为不适用，正式读取只由发布物、SQL 投影、向量 receipt 和 release gate 决定。
 

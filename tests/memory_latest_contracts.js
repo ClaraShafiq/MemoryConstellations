@@ -18,7 +18,7 @@ async function main() {
         const classification = require('../services/memoryClassification');
         const evidence = require('../services/memoryEvidenceResolution');
 
-        assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 125);
+        assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 126);
         for (const table of ['memory_claims', 'memory_claim_sources', 'memory_claim_duties',
             'memory_claim_reviews', 'memory_claim_review_passes', 'memory_claim_recoveries']) {
             assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table), undefined);
@@ -84,7 +84,7 @@ async function main() {
             available: false, reason: 'classification_source_changed',
         });
 
-        console.log(JSON.stringify({ ok: true, schema: 125, fragment_evidence_id: direct.id,
+        console.log(JSON.stringify({ ok: true, schema: 126, fragment_evidence_id: direct.id,
             claim_tables_retired: true, stale_source_rejected: true }));
     } finally {
         db.close();

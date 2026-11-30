@@ -81,7 +81,8 @@ if (process.env.MEMORY_V124_SEED === '1') {
         VALUES(?,'facts','profile-hash-preserved',1,?,?,'structured_reviewer','objective_reviewer',NULL,?)`)
         .run(entityId, protocol.encrypt('Keeps a cedar notebook.'), JSON.stringify([claim.id]), Date.now());
 
-    db.prepare('DELETE FROM schema_version WHERE version=125').run();
+    db.prepare('DELETE FROM schema_version WHERE version IN(125,126)').run();
+    db.exec('DROP TABLE memory_possessions');
     db.prepare(`INSERT INTO user_settings(setting_key,setting_value) VALUES('v124_unverified_fragment_id',?)`)
         .run(String(unverifiedFragmentId));
     db.close();
@@ -99,7 +100,7 @@ if (seeded.status !== 0) {
 
 const db = require('../database').initDatabase();
 const protocol = require('../services/memoryProtocol');
-assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 125);
+assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 126);
 for (const table of ['memory_claims', 'memory_claim_sources', 'memory_claim_duties',
     'memory_claim_reviews', 'memory_claim_review_passes', 'memory_claim_recoveries']) {
     assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table), undefined);
@@ -130,5 +131,5 @@ protocol.supersedeClaim(db, preserved.id, { expectedRevision: preserved.revision
 assert.deepEqual(require('../services/memoryFragmentEvidence').forFragment(db, preserved.fragment_id), []);
 assert.equal(require('../services/memoryFragmentEvidence').direct(db, preserved.fragment_id), null);
 
-console.log(JSON.stringify({ ok: true, from_schema: 124, schema: 125,
+console.log(JSON.stringify({ ok: true, from_schema: 124, schema: 126,
     legacy_evidence_id: preserved.id, publications_preserved: true }));

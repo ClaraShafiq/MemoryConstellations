@@ -71,7 +71,7 @@ DB_PATH=./memory_constellations.db npm run setup:llm
 DB_PATH=./memory_constellations.db npm start
 ```
 
-先在 `.env` 填写两个不同的随机密钥、登录密码和你自己的模型 endpoint；再编辑公共角色配置。首次启动会从空库迁移到 schema v125，不需要任何外部生产数据。完整步骤见 [OSS_SETUP.md](OSS_SETUP.md)。
+先在 `.env` 填写两个不同的随机密钥、登录密码和你自己的模型 endpoint；再编辑公共角色配置。首次启动会从空库迁移到 schema v126，不需要任何外部生产数据。完整步骤见 [OSS_SETUP.md](OSS_SETUP.md)。
 
 ## 手动部署与 Agent 辅助部署
 
@@ -95,7 +95,8 @@ DB_PATH=/tmp/memory-derived-state.sqlite SANCTUARY_ENCRYPTION_KEY=$(openssl rand
 DB_PATH=/tmp/memory-correction-feedback.sqlite SANCTUARY_ENCRYPTION_KEY=$(openssl rand -hex 32) npm run test:memory-correction-feedback
 SANCTUARY_ENCRYPTION_KEY=$(openssl rand -hex 32) npm run test:memory-latest-contracts
 SANCTUARY_ENCRYPTION_KEY=$(openssl rand -hex 32) npm run test:memory-background
-SANCTUARY_ENCRYPTION_KEY=$(openssl rand -hex 32) npm run test:memory-v125-upgrade
+SANCTUARY_ENCRYPTION_KEY=$(openssl rand -hex 32) npm run test:memory-possessions
+SANCTUARY_ENCRYPTION_KEY=$(openssl rand -hex 32) npm run test:memory-v126-upgrade
 npm run test:llm-config
 npm run check:docs
 npm run check:privacy
@@ -104,7 +105,7 @@ curl http://127.0.0.1:3000/api/health
 
 `pipeline.mode=modern` 只选择现代调度器；`npm run memory:maintenance:start` 才让正式写入/审核链运行。聊天消费者切到现代发布物是另一件事：必须先完成向量回执并执行 `memory:release:prepare`，确认无 blocker 后再执行 `memory:release:activate`。激活后若投影变化或门禁失效，verified 读取会 fail-closed 并返回 503；它不会悄悄读取可能已经陈旧的 legacy 记忆。只有 `memory:release:rollback` 会显式恢复 legacy。
 
-modern 调度由受监督子进程执行。外部聊天宿主应在生成回复前调用 `/api/memory/runtime/foreground/start`，结束后调用 `/api/memory/runtime/foreground/end`；租约存续及结束后一分钟冷却期间不会启动新的后台阶段。`/api/recall` 自身会自动登记短租约，并采用 SQL 优先、向量最多等待 300ms 的有界读取。
+modern 调度由受监督子进程执行。外部聊天宿主应在生成回复前调用 `/api/memory/runtime/foreground/start`，结束后调用 `/api/memory/runtime/foreground/end`；租约存续及结束后一分钟冷却期间不会启动新的后台阶段。`/api/recall` 自身会自动登记短租约，并将 SQL 与向量候选统一融合；向量默认最多等待 600ms，可用 `MEMORY_VECTOR_QUERY_TIMEOUT_MS` 调整。
 
 派生状态使用统一健康入口：
 
@@ -115,7 +116,7 @@ DB_PATH=./memory_constellations.db npm run memory:health:repair
 DB_PATH=./memory_constellations.db npm run memory:health:repair -- --execute
 ```
 
-`check` 只检查本地新鲜度、积压、租约、SQL/向量 receipt；`verify` 还核对远端缺失、陈旧、待删除和多余向量。`repair` 默认只预演；`--execute` 才会从活跃 Fragment 证据和正式 Episode/Saga/Profile 发布物重建投影并修复远端。legacy 模式会同时检查旧 FTS，modern 模式不会让旧索引重新成为权威来源。
+`check` 只检查本地新鲜度、积压、租约、SQL/向量 receipt；`verify` 还核对远端缺失、陈旧、待删除和多余向量。`repair` 默认只预演；`--execute` 才会从活跃 Fragment 证据、Active Possessions 和正式 Episode/Saga/Profile 发布物重建投影并修复远端。legacy 模式会同时检查旧 FTS，modern 模式不会让旧索引重新成为权威来源。
 
 本地向量账目缺口无论聊天当前读取 legacy 还是 verified 都会报告；读模式只决定正式消费者与是否需要远端验收，不会隐藏本地 receipt 漂移。健康报告覆盖新鲜度、租约、receipt、manifest 和适用的旧 FTS，不代表正文语义或模型判断已经正确。
 

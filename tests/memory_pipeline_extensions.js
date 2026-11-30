@@ -26,7 +26,7 @@ async function main() {
     const codex = require('../services/memoryCodexExecutor');
     const pipeline = require('../services/memoryPipeline');
 
-    assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 125);
+    assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 126);
     db.prepare("INSERT INTO chats(id,name) VALUES(1,'Fictional Pipeline Test')").run();
 
     let minute = 0;
@@ -262,7 +262,7 @@ async function main() {
     assert.equal(expired.status, 'retry');
     assert.equal(expired.error_code, 'lease_expired');
 
-    console.log(JSON.stringify({ ok: true, schema: 125, claim_tables_retired: true,
+    console.log(JSON.stringify({ ok: true, schema: 126, claim_tables_retired: true,
         facts_revision: revisedFacts.revision, vector_receipts: vectors.manifest(db).rows.length }));
 }
 

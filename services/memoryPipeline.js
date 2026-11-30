@@ -44,6 +44,7 @@ async function tick(db, options = {}) {
             if (job.target_type === 'memory') return search.refreshEpisode(db, job.target_id);
             if (job.target_type === 'saga') return search.refreshSaga(db, job.target_id);
             if (job.target_type === 'entity') return search.refreshProfile(db, job.target_id);
+            if (job.target_type === 'possession') return search.refreshPossession(db, job.target_id);
             protocol.fail('search_projection_target_invalid');
         }, 30, filter);
         return { resolved: resolved.length, episode_candidates: episodeCandidates.length,

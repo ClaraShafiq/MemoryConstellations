@@ -1376,6 +1376,8 @@ function initDatabase() {
         { critical: true });
     runFunctionMigration(125, 'fragment-first evidence and Claim retirement',
         require('./services/memoryFragmentEvidence').migrate, { critical: true });
+    runFunctionMigration(126, 'active possessions and possession search projection',
+        require('./services/memoryPossessions').migrate, { critical: true });
 
     // 种子数据：初始本体论类别（仅当表为空时插入）
     try {

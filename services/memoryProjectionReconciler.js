@@ -20,7 +20,7 @@ function keys(db) {
 function applyLocal(db) {
     const before = new Set(keys(db));
     const expected = new Set();
-    const scanned = { claims: 0, episodes: 0, sagas: 0, profiles: 0 };
+    const scanned = { claims: 0, episodes: 0, sagas: 0, profiles: 0, possessions: 0 };
 
     const claimIds = unionIds(
         ids(db.prepare('SELECT evidence_id AS id FROM memory_fragment_evidence_refs WHERE active=1').all(), 'id'),
@@ -66,6 +66,15 @@ function applyLocal(db) {
         search.refreshProfile(db, id);
         for (const row of db.prepare("SELECT projection_key FROM memory_search_projection WHERE target_type='profile' AND target_id=?")
             .all(id)) expected.add(row.projection_key);
+    }
+
+    const possessionIds = unionIds(
+        ids(db.prepare('SELECT id FROM memory_possessions').all(), 'id'),
+        ids(db.prepare("SELECT target_id FROM memory_search_projection WHERE target_type='possession'").all(), 'target_id'),
+    );
+    for (const id of possessionIds) {
+        scanned.possessions++;
+        if (search.refreshPossession(db, id)) expected.add(`possession:${id}`);
     }
 
     for (const row of db.prepare('SELECT projection_key FROM memory_search_projection').all()) {

@@ -10,7 +10,7 @@ SANCTUARY_ENCRYPTION_KEY=$(openssl rand -hex 32) \
 npm run test:memory-modern
 ```
 
-覆盖空库 v125、Scribe 逐字引文和主体、Fragment 直读/Classification/Node Review、证据池、星座身份/别名/准入、Episode、Saga、Facts/Status、Judgment 证据门、Codex Judgment 禁令、搜索投影、CAS 和租约。
+覆盖空库 v126、Scribe 逐字引文和主体、Fragment 直读/Classification/Node Review、证据池、星座身份/别名/准入、Episode、Saga、Facts/Status、Judgment 证据门、Codex Judgment 禁令、搜索投影、CAS 和租约。
 
 ## 最新语义合同与后台隔离
 
@@ -71,18 +71,21 @@ npm run test:memory-derived-state
 
 覆盖 status-aware legacy FTS、SQL 投影 dry-run/执行修复、远端多余向量发现与删除、三态健康、legacy 下本地 manifest blocker、过期向量租约唤醒及五次失败转人工检查。fixture 全部为新建的中性虚构内容。
 
-## 纠错反馈与 v125 升级
+## Active Possessions、检索融合、纠错反馈与 v126 升级
 
 ```bash
+SANCTUARY_ENCRYPTION_KEY=$(openssl rand -hex 32) \
+npm run test:memory-possessions
+
 DB_PATH=/tmp/memory-correction-feedback.sqlite \
 SANCTUARY_ENCRYPTION_KEY=$(openssl rand -hex 32) \
 npm run test:memory-correction-feedback
 
 SANCTUARY_ENCRYPTION_KEY=$(openssl rand -hex 32) \
-npm run test:memory-v125-upgrade
+npm run test:memory-v126-upgrade
 ```
 
-第一组验证 fragment 纠错按来源消息交集降权、无关碎片不受影响、即时处理与后台重试不会重复应用，并拒绝没有正确内容的普通纠错。第二组构造带旧 Claim、Episode/Profile 发布与固定 input hash 的 v124 库，验证 v125 物理拔表后旧证据 ID、逐字来源和发布历史原地保留。
+第一组验证持有物排他槽位、目标 CAS、事务替换、来源变化失效、搜索/向量 tombstone、RRF 融合和向量等待配置。第二组验证 fragment 纠错按来源消息交集降权、无关碎片不受影响、即时处理与后台重试不会重复应用，并拒绝没有正确内容的普通纠错。第三组构造带旧 Claim、Episode/Profile 发布与固定 input hash 的 v124 库，验证 v125 物理拔表和 v126 状态卡迁移后旧证据 ID、逐字来源和发布历史原地保留。
 
 ## 其他定向测试
 
@@ -113,7 +116,7 @@ npm run check:privacy
 - effective 与 requested chat read mode；
 - semantic maintenance 状态；
 - maintenance runner 是否 active；
-- Fragment、兼容证据锚、证据池、Episode、Profile、搜索单元计数；
+- Fragment、兼容证据锚、证据池、Episode、Profile、Active Possessions、搜索单元计数；
 - verified release 和向量 manifest blocker。
 - 派生状态三态、积压新鲜度、过期租约与 legacy FTS（仅 legacy 模式）。
 

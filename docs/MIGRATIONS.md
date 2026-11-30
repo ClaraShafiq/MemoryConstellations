@@ -1,6 +1,6 @@
 # 数据库迁移约定
 
-迁移集中在 `database.js`，由 `schema_version` 顺序记录。公共仓库当前最新版本为 v125。
+迁移集中在 `database.js`，由 `schema_version` 顺序记录。公共仓库当前最新版本为 v126。
 
 ## 规则
 
@@ -12,7 +12,7 @@
 - 迁移只创建协议、索引和安全默认值，不携带聊天、Profile、模型请求或生产状态。
 - schema 完成不代表 maintenance 或 verified 自动启用。
 
-## v104–v125
+## v104–v126
 
 | 版本 | 内容 |
 |---|---|
@@ -37,11 +37,14 @@
 | v123 | Recovery 持久记录争议 Claim 闭集 |
 | v124 | Recovery 合同版本，确保合同变化可以形成新案件 |
 | v125 | Fragment 成为权威观察；回填旧 Claim 证据锚账本，重建下游外键并物理删除 Claim/Review/Duty/Recovery 表 |
+| v126 | 新增 Active Possessions、排他 active slot 索引和持有物检索类型；为现有合格 Fragment 排入低优先级同步任务 |
 
 v125 保留旧 Claim ID 作为 `memory_fragment_evidence_refs.evidence_id`，因此既有 Episode/Profile 的
 `claim_ids`、input hash 与发布历史无需重写。新碎片使用 `1000000000 + fragment_id` 作为兼容证据 ID；
 这是协议适配值，不是恢复 Claim 实体。新写入直接产生 active/quoted Fragment 并排入
 `fragment_classification`。
+
+v126 不从产品名或历史 Profile 猜测当前持有物。它只建立表、投影类型与回补 job；正式状态卡仍须由当前 Fragment 证据、受控 action、revision/input hash 和唯一 active slot 共同通过后写入。
 
 ## 空库验证
 
@@ -51,4 +54,4 @@ SANCTUARY_ENCRYPTION_KEY=$(openssl rand -hex 32) \
 npm run test:memory-extensions
 ```
 
-测试应打印 `schema: 125`。记忆测试会在未提供 `DB_PATH` 时自动创建隔离临时库；显式提供路径时仍不得指向个人或生产数据库。`test:memory-v125-upgrade` 会构造带旧 Claim、Episode/Profile 发布和固定 input hash 的 v124 库，验证原地拔表后证据 ID、逐字来源和发布历史保持不变。完整测试矩阵见 [TESTING.md](TESTING.md)。
+测试应打印 `schema: 126`。记忆测试会在未提供 `DB_PATH` 时自动创建隔离临时库；显式提供路径时仍不得指向个人或生产数据库。`test:memory-v126-upgrade` 会构造带旧 Claim、Episode/Profile 发布和固定 input hash 的 v124 库，连续验证 v125 原地拔表与 v126 状态卡迁移，确保旧证据 ID、逐字来源和发布历史保持不变。完整测试矩阵见 [TESTING.md](TESTING.md)。

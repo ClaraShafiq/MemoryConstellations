@@ -18,6 +18,7 @@ router.get('/health', (_req, res) => {
             ['fragments', 'memory_fragments'], ['fragment_evidence', 'memory_evidence_pool'],
             ['episodes', 'memory_episode_publications'], ['profile_fields', 'memory_profile_field_publications'],
             ['search_units', 'memory_search_projection'],
+            ['active_possessions', "memory_possessions WHERE status='active'"],
         ].map(([key, table]) => [key, db.prepare(`SELECT COUNT(*) count FROM ${table}`).get().count]));
         const manifest = vectors.manifest(db);
         const derived = derivedHealth.inspectLocal(db);

@@ -9,6 +9,7 @@ const REVIEW_STAGES = Object.freeze([
     'fragment_classification', 'node_review',
     'constellation_discovery', 'constellation_identity', 'constellation_admission',
     'episode_publish', 'profile_facts', 'profile_status', 'correction_review',
+    'possession_sync',
 ]);
 
 function configuredBackend(options) {

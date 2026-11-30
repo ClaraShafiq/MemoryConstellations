@@ -9,7 +9,7 @@ async function main() {
     const db = initDatabase();
     const scribe = require('../services/memoryScribe');
 
-    assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 125);
+    assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 126);
     assert.equal(scribe.CONTRACT, 'complete-semantic-unit-v4');
     db.prepare("INSERT OR IGNORE INTO chats(id,name) VALUES(1,'Fictional Harbor Workshop')").run();
 
@@ -75,7 +75,7 @@ async function main() {
     assert.match(prompt.system, /Each evidence message_id may appear at most once/);
     assert.match(prompt.system, /memory_type/);
 
-    console.log(JSON.stringify({ ok: true, schema: 125, contract: scribe.CONTRACT,
+    console.log(JSON.stringify({ ok: true, schema: 126, contract: scribe.CONTRACT,
         attempts: result.extraction_attempts, observations: result.observations_written }));
 }
 

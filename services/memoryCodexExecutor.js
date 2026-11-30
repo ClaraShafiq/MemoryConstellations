@@ -10,6 +10,7 @@ const episodes = require('./episodeWriter');
 const profileFields = require('./memoryProfileFields');
 const discovery = require('./memoryConstellationDiscovery');
 const corrections = require('./memoryCorrection');
+const possessions = require('./memoryPossessions');
 
 function publicJob(job) {
     return Object.freeze({
@@ -35,6 +36,8 @@ function snapshotForJob(db, job) {
         break;
     }
     case 'correction_review': input = corrections.snapshot(db, job.target_id); break;
+    case 'possession_sync': input = { world_context: require('./worldContext').getWorldContext('possession_sync'),
+        ...possessions.snapshot(db, job.target_id) }; break;
     case 'node_review': {
         const claim = protocol.readClaim(db, job.target_id);
         const row = db.prepare('SELECT links_json FROM memory_claim_classification WHERE claim_id=?').get(claim.id);
@@ -67,6 +70,7 @@ function apply(db, proposed, { priority = protocol.BACKFILL_JOB_PRIORITY } = {})
         { producer: action.producer, modelRole: action.modelRole, personaHash: action.personaHash, priority });
     case 'discover_constellation': return discovery.commit(db, { ...action, priority });
     case 'review_correction': return corrections.review(db, action);
+    case 'sync_possession': return possessions.commit(db, action, { priority });
     default: protocol.fail('codex_action_not_allowed');
     }
 }
@@ -79,9 +83,11 @@ function assertMatchesJob(job, action) {
         profile_facts: 'publish_profile_field', profile_status: 'publish_profile_field',
         constellation_discovery: 'discover_constellation',
         correction_review: 'review_correction',
+        possession_sync: 'sync_possession',
     }[job.stage];
     if (!expectedType || action.type !== expectedType) protocol.fail('codex_job_action_mismatch');
-    const targetId = action.claimId ?? action.candidateId ?? action.entityId ?? action.fragmentId ?? action.receiptId;
+    const targetId = action.claimId ?? action.candidateId ?? action.entityId ?? action.fragmentId
+        ?? action.receiptId ?? action.evidenceId;
     if (Number(targetId) !== Number(job.target_id)) protocol.fail('codex_job_target_mismatch');
     if (job.stage === 'profile_facts' && action.field !== 'facts') protocol.fail('codex_job_field_mismatch');
     if (job.stage === 'profile_status' && action.field !== 'status') protocol.fail('codex_job_field_mismatch');

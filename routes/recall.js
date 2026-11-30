@@ -19,6 +19,22 @@ const chatPacket = require('../services/memoryChatPacket');
 const verifiedVectors = require('../services/memoryVectorProjection');
 const router = express.Router();
 
+function vectorTimeoutMs(value = process.env.MEMORY_VECTOR_QUERY_TIMEOUT_MS) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? Math.max(100, Math.min(Math.trunc(parsed), 5000)) : 600;
+}
+
+async function within(promise, timeoutMs) {
+    let timer;
+    try {
+        return await Promise.race([promise, new Promise(resolve => {
+            timer = setTimeout(() => resolve([]), timeoutMs);
+        })]);
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
 router.post('/recall', async (req, res) => {
     const { query, limit } = req.body || {};
     const q = String(query || '').trim();
@@ -38,18 +54,15 @@ router.post('/recall', async (req, res) => {
             const gate = require('../services/memoryForegroundGate');
             const lease = gate.acquire(db, { owner: 'verified-recall', ttlMs: 30000 });
             try {
-                const sqlRows = verifiedSearch.search(db, q, n);
-                const vectorRows = await Promise.race([
-                    verifiedVectors.query(db, q, n).catch(() => []),
-                    new Promise(resolve => setTimeout(() => resolve([]), 300)),
-                ]);
-                const seen = new Set();
-                const rows = [...sqlRows, ...vectorRows]
-                    .filter(row => !seen.has(row.projection_key) && seen.add(row.projection_key));
-                const packet = chatPacket.build(rows.slice(0, n));
+                const candidates = Math.min(n * 3, 60);
+                const timeoutMs = vectorTimeoutMs();
+                const sqlRows = verifiedSearch.search(db, q, candidates);
+                const vectorRows = await within(verifiedVectors.query(db, q, candidates).catch(() => []), timeoutMs);
+                const rows = verifiedSearch.fuse(sqlRows, vectorRows, n, { query: q });
+                const packet = chatPacket.build(rows);
                 return res.json({ success: true, query: q, count: packet.units.length,
                     formatted: chatPacket.format(packet), packet,
-                    retrieval: { sql_first: true, vector_timeout_ms: 300 } });
+                    retrieval: { strategy: 'reciprocal_rank_fusion', vector_timeout_ms: timeoutMs } });
             } finally {
                 gate.release(db, lease.token);
             }
@@ -73,3 +86,5 @@ router.post('/recall', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.vectorTimeoutMs = vectorTimeoutMs;
+module.exports.within = within;

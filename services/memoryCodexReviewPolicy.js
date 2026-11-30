@@ -11,6 +11,8 @@ const ACTIONS = Object.freeze({
     publish_profile_field: ['entityId', 'field', 'draft', 'producer', 'modelRole'],
     discover_constellation: ['claimId', 'expectedRevision', 'inputHash', 'outcome', 'name', 'category', 'basis', 'reviewer'],
     review_correction: ['receiptId', 'inputHash', 'outcome', 'reviewer'],
+    sync_possession: ['evidenceId', 'expectedRevision', 'inputHash', 'outcome', 'targetId',
+        'slotKey', 'label', 'summary', 'reviewer'],
 });
 
 function validate(action) {

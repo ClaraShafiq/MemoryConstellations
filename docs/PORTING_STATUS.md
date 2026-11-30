@@ -8,6 +8,7 @@
 | Scribe 完整性审计 | 按公共闭集适配 | `memoryScribe.js` | 同批次过度拆分会重试；拒绝缺对象/含糊对象；同消息多段证据收拢为连续逐字引文 |
 | 失败不越过、60→30→15、自适应冷却 | 直接移植 | `memoryScribe.js` | 三次稳定失败后一小时冷却 |
 | Fragment 直读、职责推导、Classification、Node Review | 同步当前架构 | `memoryFragmentEvidence.js`、`memoryProtocol.js` 及下游 service | Fragment 是权威观察；职责从结构化观察确定性推导；旧 Claim 仅保留 ID/来源账本 |
+| Active Possessions | 按公共 Fragment 主链重构 | `memoryPossessions.js`、`memoryCodexExecutor.js`、`memorySearchProjection.js` | 稳定排他槽位、来源 revision/fingerprint、目标卡 CAS、事务替换、SQL/向量投影；不带任何部署卡片 |
 | Claim 物理拔除与兼容迁移 | 同步当前架构 | `database.js` v125、`memoryFragmentEvidence.js` | 保留旧证据 ID 与 Episode/Profile 引用，重建外键后删除 Claim/Review/Duty/Recovery 表 |
 | 唯一命名物件完整属性组 | 公共闭集适配 | `memoryNodeReview.js`、`memoryEvidenceResolution.js` | 仅唯一 object/item/artifact 锚允许组审；事件仍保持 event Duty |
 | 待裁决证据池 | 直接移植并扩展 | `memoryEvidenceResolution.js` | 不变指纹进入 deferred；变化后才重开 |
@@ -19,7 +20,7 @@
 | 受控维护 Agent | 适配公共 job | `memoryCodexReviewPolicy.js`、`memoryCodexExecutor.js`、`memoryCodexBackend.js` | Agent 接收只读最小快照；Codex 已有适配器，其他 Agent 可按接口接入 |
 | 实时/回补车道、单飞、租约自愈 | 直接移植并泛化 | `memoryMaintenanceRunner.js`、`memoryProtocol.js` | 在线 runner current-only；过期租约有限重试 |
 | 调用预算 | 新增公共实现 | `memoryModelBudget.js` | 默认 0，按角色和 UTC 日 fail-closed |
-| SQL/向量投影与来源指纹 | 新增公共实现 | `memorySearchProjection.js`、`memoryVectorProjection.js` | 独立 collection、receipt、revision/source hash 远端核验 |
+| SQL/向量投影与来源指纹 | 新增公共实现 | `memorySearchProjection.js`、`memoryVectorProjection.js` | 独立 collection、receipt、revision/source hash 远端核验；SQL/向量候选统一 RRF，轻量 90 天半衰期加分 |
 | verified 发布与回滚 | 新增公共实现并已有参考切换验收 | `memoryReleaseGate.js`、`memoryReadMode.js`、`scripts/memory_release.js` | manifest 变化后 fail-closed；只允许显式 rollback 到 legacy；其他部署仍须独立验收 |
 | verified 当前有效性 | 泛化同步 | `memoryReadPolicy.js`、`memorySearchProjection.js`、`memoryVectorProjection.js` | SQL 与向量命中均重验来源、Duty、Node 归属和字段输入 |
 | 前台/后台隔离 | 公共 sidecar 适配 | `memoryForegroundGate.js`、`memoryBackgroundSupervisor.js` | Web 只监督短生命周期子进程；外部聊天宿主通过租约声明回复窗口 |

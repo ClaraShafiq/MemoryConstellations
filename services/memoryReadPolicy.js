@@ -48,6 +48,10 @@ function readableSaga(db, row) {
     }
 }
 
+function readablePossession(db, rowOrId) {
+    return require('./memoryPossessions').readable(db, rowOrId);
+}
+
 function projectionCurrent(db, row) {
     if (!row) return false;
     if (row.target_type === 'claim') {
@@ -78,7 +82,13 @@ function projectionCurrent(db, row) {
         return readableSaga(db, publication) && Number(row.revision) === Number(publication?.revision)
             && row.input_hash === publication?.input_hash;
     }
+    if (row.target_type === 'possession') {
+        const possession = require('./memoryPossessions').read(db, row.target_id);
+        return readablePossession(db, possession) && Number(row.revision) === Number(possession?.revision)
+            && row.input_hash === possession?.input_hash;
+    }
     return false;
 }
 
-module.exports = { readableClaim, readableProfileField, readableEpisode, readableSaga, projectionCurrent };
+module.exports = { readableClaim, readableProfileField, readableEpisode, readableSaga,
+    readablePossession, projectionCurrent };

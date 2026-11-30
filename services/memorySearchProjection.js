@@ -7,7 +7,7 @@ const { isCoreIdentity } = require('./memoryConfig');
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS memory_search_projection (
     projection_key TEXT PRIMARY KEY,
-    target_type TEXT NOT NULL CHECK(target_type IN('claim','fragment','episode','saga','profile')),
+    target_type TEXT NOT NULL CHECK(target_type IN('claim','fragment','episode','saga','profile','possession')),
     target_id INTEGER NOT NULL,
     field TEXT,
     revision INTEGER NOT NULL,
@@ -54,7 +54,8 @@ function refreshClaim(db, claimId) {
     const direct = claim.synthetic === true;
     put(db, `${direct ? 'fragment' : 'claim'}:${claimId}`, direct ? 'fragment' : 'claim',
         claimId, null, claim.revision, claim.input_hash, claim.body,
-        { domain: claim.domain, temporal_state: claim.temporal_state });
+        { domain: claim.domain, temporal_state: claim.temporal_state,
+            material_at: claim.event_from || claim.sources.map(source => source.source_time).filter(Boolean).sort().at(-1) || null });
     return true;
 }
 
@@ -66,7 +67,7 @@ function refreshSaga(db, sagaId) {
         return false;
     }
     put(db, `saga:${sagaId}`, 'saga', sagaId, null, row.revision, row.input_hash,
-        `${row.title}\n${row.description}`, { status: row.status });
+        `${row.title}\n${row.description}`, { status: row.status, material_at: row.updated_at || row.created_at || null });
     return true;
 }
 
@@ -78,7 +79,8 @@ function refreshEpisode(db, memoryId) {
         return false;
     }
     put(db, `episode:${memoryId}`, 'episode', memoryId, null, row.revision, row.input_hash,
-        `${row.title}\n${protocol.decrypt(row.content)}`, { status: row.status });
+        `${row.title}\n${protocol.decrypt(row.content)}`, { status: row.status,
+            material_at: row.valid_from || row.updated_at || row.created_at || null });
     return true;
 }
 
@@ -97,10 +99,23 @@ function refreshProfile(db, entityId) {
     for (const row of readable.values()) {
         const publication = require('./memoryProfileFields').readField(db, entityId, row.field);
         put(db, `profile:${entityId}:${row.field}`, 'profile', entityId, row.field, row.revision, row.input_hash,
-            `${entity.name}: ${publication?.value || ''}`, { field: row.field });
+            `${entity.name}: ${publication?.value || ''}`, { field: row.field, material_at: entity.updated_at || null });
         count++;
     }
     return count;
+}
+
+function refreshPossession(db, possessionId) {
+    const possessions = require('./memoryPossessions');
+    const row = possessions.read(db, possessionId);
+    if (!row || !possessions.readable(db, row)) {
+        remove(db, `possession:${possessionId}`);
+        return false;
+    }
+    put(db, `possession:${possessionId}`, 'possession', possessionId, null,
+        row.revision, row.input_hash, `${row.label}\n${row.summary}`,
+        { slot_key: row.slot_key, status: row.status, material_at: row.observed_at });
+    return true;
 }
 
 function search(db, query, limit = 8) {
@@ -111,7 +126,42 @@ function search(db, query, limit = 8) {
         .map(row => ({ ...row, text: protocol.decrypt(row.text_enc), metadata: JSON.parse(row.metadata_json) }))
         .map(row => ({ ...row, score: terms.reduce((n, term) => n + (row.text.toLocaleLowerCase().includes(term) ? 1 : 0), 0) }))
         .filter(row => row.score > 0).sort((a, b) => b.score - a.score || b.updated_at - a.updated_at)
+        .slice(0, Math.max(1, Math.min(Number(limit) || 8, 60)));
+}
+
+function materialTime(row) {
+    const value = row?.metadata?.material_at;
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    const parsed = value ? Date.parse(value) : NaN;
+    return Number.isFinite(parsed) ? parsed : null;
+}
+
+function hasExplicitDate(query) {
+    return /(?:^|\D)(?:19|20)\d{2}(?:\D|$)|\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?/.test(String(query || ''));
+}
+
+function fuse(sqlRows, vectorRows, limit = 8, { query = '', now = Date.now() } = {}) {
+    const byKey = new Map();
+    const add = (row, channel, rank, weight) => {
+        if (!row?.projection_key) return;
+        const item = byKey.get(row.projection_key) || { ...row, fusion_score: 0, retrieval_channels: [] };
+        item.fusion_score += weight / (60 + rank);
+        if (!item.retrieval_channels.includes(channel)) item.retrieval_channels.push(channel);
+        byKey.set(row.projection_key, item);
+    };
+    (sqlRows || []).forEach((row, index) => add(row, 'lexical', index + 1, 1));
+    (vectorRows || []).forEach((row, index) => add(row, 'semantic', index + 1, 1.2));
+    if (!hasExplicitDate(query)) {
+        const halfLife = 90 * 24 * 60 * 60 * 1000;
+        for (const item of byKey.values()) {
+            const at = materialTime(item);
+            if (at !== null) item.fusion_score += 0.0002 * (2 ** (-Math.max(0, now - at) / halfLife));
+        }
+    }
+    return [...byKey.values()].sort((a, b) => b.fusion_score - a.fusion_score
+        || Number(b.updated_at) - Number(a.updated_at) || a.projection_key.localeCompare(b.projection_key))
         .slice(0, Math.max(1, Math.min(Number(limit) || 8, 20)));
 }
 
-module.exports = { SCHEMA, put, remove, refreshClaim, refreshEpisode, refreshSaga, refreshProfile, search };
+module.exports = { SCHEMA, put, remove, refreshClaim, refreshEpisode, refreshSaga, refreshProfile,
+    refreshPossession, search, fuse, hasExplicitDate };

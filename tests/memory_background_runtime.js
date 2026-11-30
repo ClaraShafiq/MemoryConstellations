@@ -55,7 +55,7 @@ async function main() {
         });
         assert.equal(child.status, 0, child.stderr || child.stdout);
 
-        console.log(JSON.stringify({ ok: true, schema: 125, foreground_cooldown_ms: gate.COOLDOWN_MS,
+        console.log(JSON.stringify({ ok: true, schema: 126, foreground_cooldown_ms: gate.COOLDOWN_MS,
             exact_target: targeted[0].target_id, child_exit: child.status }));
     } finally {
         db.close();
