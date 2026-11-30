@@ -2,7 +2,7 @@
 
 const protocol = require('./memoryProtocol');
 const identity = require('./memoryConstellationIdentity');
-const { isCoreIdentity } = require('./memoryConfig');
+const { isCoreIdentity, isCoreIdentityComposite } = require('./memoryConfig');
 
 const KINDS = Object.freeze(['lasting_identity', 'ongoing_theme', 'meaningful_place', 'bounded_event', 'cherished']);
 const SCHEMA = `
@@ -36,7 +36,8 @@ function commit(db, decision) {
     if (Number(decision.expectedRevision) !== Number(input.revision)
         || decision.inputHash !== input.evidence_fingerprint) protocol.fail('constellation_discovery_cas_failed');
     const name = String(decision.name || '').normalize('NFKC').trim();
-    if (!name || isCoreIdentity(name)) protocol.fail('constellation_discovery_name_invalid');
+    if (!name || isCoreIdentity(name) || isCoreIdentityComposite(name))
+        protocol.fail('constellation_discovery_name_invalid');
     if (!identity.CATEGORIES.includes(decision.category) || !KINDS.includes(decision.basis))
         protocol.fail('constellation_discovery_type_invalid');
     if (!['candidate', 'contained', 'rejected', 'needs_resolution'].includes(decision.outcome))

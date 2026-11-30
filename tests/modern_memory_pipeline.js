@@ -67,6 +67,29 @@ async function main() {
     assert.equal(sagas.publish(db, { sagaKey: 'neutral-preference', episodeIds: [publication.memory_id],
         inputHash: sagaHash, title: 'Preference notes', description: 'A bounded series of verified preferences.',
         producer: 'structured_reviewer' }).revision, 1);
+    const archivedCandidateId = Number(db.prepare(`INSERT INTO memory_episode_candidates(
+        claim_ids_json,entity_ids_json,temporal_state,input_hash,status,created_at,updated_at)
+        VALUES(?,?,?,?,'published',?,?)`).run(JSON.stringify([claim.id]), JSON.stringify([entityId]),
+        'completed', protocol.hash('archived-candidate'), Date.now(), Date.now()).lastInsertRowid);
+    const archivedMemoryId = Number(db.prepare(`INSERT INTO memories(
+        title,content,tags,content_hash,source_msg_ids,layer,entity_id,status)
+        VALUES(?,?,?,?,?,'episode',?,'archived')`).run('Archived preference', protocol.encrypt('Archived episode.'),
+        '[]', protocol.hash('Archived episode.'), JSON.stringify([messageId]), entityId).lastInsertRowid);
+    db.prepare(`INSERT INTO memory_episode_publications(
+        candidate_id,memory_id,input_hash,revision,producer,reviewer,payload_json,published_at)
+        VALUES(?,?,?,?,?,?,?,?)`).run(archivedCandidateId, archivedMemoryId, protocol.hash('archived-publication'),
+        1, 'structured_reviewer', 'test-reviewer', '{}', Date.now());
+    assert.equal(sagas.inputHash(db, [publication.memory_id, archivedMemoryId]), sagaHash);
+    sagas.publish(db, { sagaKey: 'mixed-preference', episodeIds: [publication.memory_id, archivedMemoryId],
+        inputHash: sagaHash, title: 'Current preference notes', description: 'Only active verified episodes.',
+        producer: 'structured_reviewer' });
+    assert.deepEqual(JSON.parse(db.prepare("SELECT episode_ids_json FROM memory_saga_publications WHERE saga_key='mixed-preference'")
+        .get().episode_ids_json), [publication.memory_id]);
+    db.prepare("UPDATE memories SET status='archived' WHERE id=?").run(publication.memory_id);
+    assert.throws(() => sagas.inputHash(db, [publication.memory_id]), /saga_no_active_episodes/);
+    const sagaPublication = db.prepare("SELECT * FROM memory_saga_publications WHERE saga_key='neutral-preference'").get();
+    assert.equal(require('../services/memoryReadPolicy').readableSaga(db, sagaPublication), false);
+    db.prepare("UPDATE memories SET status='permanent' WHERE id=?").run(publication.memory_id);
 
     const factsInput = profileProjection.snapshot(db, entityId, 'facts');
     const statusInput = profileProjection.snapshot(db, entityId, 'status');

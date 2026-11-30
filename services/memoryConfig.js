@@ -69,6 +69,15 @@ function isCoreIdentity(value) {
         .includes(normalized);
 }
 
+function isCoreIdentityComposite(value) {
+    const name = typeof value === 'object' && value ? value.name : value;
+    const normalized = normalizeIdentityName(name);
+    const user = normalizeIdentityName(resolved.user.name);
+    const ai = normalizeIdentityName(resolved.ai.name);
+    return !!normalized && !!user && !!ai && user !== ai
+        && normalized.includes(user) && normalized.includes(ai);
+}
+
 module.exports = {
     config: resolved,
     USER: resolved.user,
@@ -80,4 +89,5 @@ module.exports = {
     resolveTemplate,
     normalizeIdentityName,
     isCoreIdentity,
+    isCoreIdentityComposite,
 };

@@ -11,8 +11,8 @@
 | Claim 物理拔除与兼容迁移 | 同步当前架构 | `database.js` v125、`memoryFragmentEvidence.js` | 保留旧证据 ID 与 Episode/Profile 引用，重建外键后删除 Claim/Review/Duty/Recovery 表 |
 | 唯一命名物件完整属性组 | 公共闭集适配 | `memoryNodeReview.js`、`memoryEvidenceResolution.js` | 仅唯一 object/item/artifact 锚允许组审；事件仍保持 event Duty |
 | 待裁决证据池 | 直接移植并扩展 | `memoryEvidenceResolution.js` | 不变指纹进入 deferred；变化后才重开 |
-| 星座发现、身份、别名、准入 | 适配现有实体表 | `memoryConstellationDiscovery.js`、`memoryConstellationIdentity.js`、`memoryConstellation.js` | 核心身份隔离；别名要求逐字证据 |
-| Episode Candidate / Episode / Saga | 适配现有 `memories` 与 `memory_sagas` | `memoryEpisodeCandidates.js`、`episodeWriter.js`、`memorySagaProjection.js` | Candidate 自动进入受控发布 job；Saga 进入检索投影 |
+| 星座发现、身份、别名、准入 | 适配现有实体表 | `memoryConstellationDiscovery.js`、`memoryConstellationIdentity.js`、`memoryConstellation.js` | `person` 本来就可用；核心身份及双方组合壳隔离；别名要求逐字证据 |
+| Episode Candidate / Episode / Saga | 适配现有 `memories` 与 `memory_sagas` | `memoryEpisodeCandidates.js`、`episodeWriter.js`、`memorySagaProjection.js` | Candidate 自动进入受控发布 job；Saga 忽略已归档 Episode 并进入检索投影 |
 | Facts / Status 差量发布 | 新增 v2 字段格式并收紧 | `memoryProfileFields.js` | 字段级 input hash；Facts 排除 event/current；不确定属性不得去限定词 |
 | Judgment facet 差量发布 | 新增 v2 字段格式 | `memoryProfileFields.js` | `add/reinforce/revise/withdraw`；只接受 assistant 态度或审核 seed |
 | 结构化纠错收件箱 | 新增公共接口 | `memoryCorrection.js`、`routes/memory-corrections.js` | 对话侧只能提交证据，不能直改成品 Profile |

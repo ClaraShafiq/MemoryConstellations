@@ -107,6 +107,10 @@ async function main() {
     const identityCandidate = identity.createCandidate(db, { claimIds: [notebookClaim.id], name: 'River', category: 'person' });
     assert.throws(() => identity.resolveIdentity(db, { candidateId: identityCandidate.id, outcome: 'identity',
         name: 'User', category: 'person', aliases: [], reviewer: 'fixture-reviewer' }), /identity_invalid/);
+    const { USER, AI } = require('../services/memoryConfig');
+    const coreComposite = `${USER.name} and ${AI.name}`;
+    assert.throws(() => identity.resolveIdentity(db, { candidateId: identityCandidate.id, outcome: 'identity',
+        name: coreComposite, category: 'term', aliases: [], reviewer: 'fixture-reviewer' }), /identity_invalid/);
     const discoveryInput = discovery.snapshot(db, notebookClaim.id);
     const discovered = discovery.commit(db, { claimId: notebookClaim.id, expectedRevision: discoveryInput.revision,
         inputHash: discoveryInput.evidence_fingerprint, name: 'River', category: 'person',
@@ -116,6 +120,10 @@ async function main() {
         inputHash: discoveryInput.evidence_fingerprint, name: 'River', category: 'person',
         basis: 'unsupported_kind', outcome: 'candidate', reviewer: 'fixture-reviewer' }),
     /constellation_discovery_type_invalid/);
+    assert.throws(() => discovery.commit(db, { claimId: notebookClaim.id, expectedRevision: discoveryInput.revision,
+        inputHash: discoveryInput.evidence_fingerprint, name: coreComposite, category: 'term',
+        basis: 'ongoing_theme', outcome: 'candidate', reviewer: 'fixture-reviewer' }),
+    /constellation_discovery_name_invalid/);
     const coreEntity = Number(db.prepare(`INSERT INTO entity_profiles(name,category,status,aliases,memory_scope)
         VALUES('User','person','active','[]','default')`).run().lastInsertRowid);
     assert.throws(() => profileProjection.snapshot(db, coreEntity), /profile_core_identity_managed_separately/);

@@ -64,7 +64,7 @@ Classification 与后续 Node Review 继承原 job priority。来源变化或不
 星座分为发现、身份、准入三个阶段：
 
 1. `memoryConstellationDiscovery.js` 只接受可用证据池 Fragment 证据，并要求候选名称出现在正文或引文中。
-2. `memoryConstellationIdentity.js` 解析身份和逐字有据的别名；核心 user/assistant 身份不能作为普通第三方 Profile 创建。
+2. `memoryConstellationIdentity.js` 解析身份和逐字有据的别名；核心 user/assistant 身份以及同时包含两者名称的组合壳，都不能作为普通第三方 Profile 创建。
 3. `memoryConstellation.js` 决定 admitted、contained 或 rejected；普通细节不能以 admitted 方式独立成星。
 
 身份 resolved 不等于准入完成。`same_as / part_of / related` 的正式关系发布仍是 Roadmap；保留旧表不代表已经有权威关系 writer。
@@ -73,7 +73,7 @@ Classification 与后续 Node Review 继承原 job priority。来源变化或不
 
 `memoryEpisodeCandidates.js` 只接受 grounded 或 unassigned 的合格 Fragment 证据。没有实体或仍在进行中的内容标为 transient；其他候选进入 `episode_publish` 受控审查。
 
-`episodeWriter.js` 校验 candidate input hash 和完整证据锚清单后，发布版本化 Episode 并保留历史。`memorySagaProjection.js` 只能引用已发布 Episode；Saga 是叙事组织层，不替代 Fragment 证据或星座身份。
+`episodeWriter.js` 校验 candidate input hash 和完整证据锚清单后，发布版本化 Episode 并保留历史。`memorySagaProjection.js` 只能引用已发布且未归档的 Episode；混合输入会在计算指纹和发布时剔除已归档项，全部归档则 fail-closed。Saga 是叙事组织层，不替代 Fragment 证据或星座身份。
 
 ## Profile 三字段
 

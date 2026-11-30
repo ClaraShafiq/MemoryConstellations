@@ -24,12 +24,21 @@ CREATE TABLE IF NOT EXISTS memory_saga_publication_history (
 );
 `;
 
-function publish(db, decision) {
-    const ids = [...new Set(decision.episodeIds || [])].sort((a, b) => a - b);
-    if (!decision.sagaKey || !ids.length || !decision.producer) protocol.fail('saga_input_invalid');
+function episodeInputs(db, episodeIds) {
+    const ids = [...new Set(episodeIds || [])].sort((a, b) => a - b);
+    if (!ids.length) protocol.fail('saga_input_invalid');
     const episodes = ids.map(id => db.prepare(`SELECT p.*,m.status FROM memory_episode_publications p
         JOIN memories m ON m.id=p.memory_id WHERE p.memory_id=?`).get(id));
     if (episodes.some(item => !item)) protocol.fail('saga_episode_unpublished');
+    const active = episodes.filter(item => item.status !== 'archived');
+    if (!active.length) protocol.fail('saga_no_active_episodes');
+    return active;
+}
+
+function publish(db, decision) {
+    if (!decision.sagaKey || !decision.producer) protocol.fail('saga_input_invalid');
+    const episodes = episodeInputs(db, decision.episodeIds);
+    const ids = episodes.map(item => item.memory_id);
     const inputHash = protocol.hash(episodes.map(item => ({ memory_id: item.memory_id,
         input_hash: item.input_hash, revision: item.revision, status: item.status })));
     if (decision.inputHash !== inputHash) protocol.fail('saga_cas_failed');
@@ -60,13 +69,10 @@ function publish(db, decision) {
 }
 
 function inputHash(db, episodeIds) {
-    const ids = [...new Set(episodeIds || [])].sort((a, b) => a - b);
-    return protocol.hash(ids.map(id => {
-        const row = db.prepare(`SELECT p.input_hash,p.revision,p.memory_id,m.status FROM memory_episode_publications p
-            JOIN memories m ON m.id=p.memory_id WHERE p.memory_id=?`).get(id);
-        if (!row) protocol.fail('saga_episode_unpublished');
-        return row;
-    }));
+    return protocol.hash(episodeInputs(db, episodeIds).map(item => ({
+        input_hash: item.input_hash, revision: item.revision,
+        memory_id: item.memory_id, status: item.status,
+    })));
 }
 
 module.exports = { SCHEMA, inputHash, publish };

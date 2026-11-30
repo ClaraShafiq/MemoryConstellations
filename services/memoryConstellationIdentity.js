@@ -2,7 +2,7 @@
 
 const protocol = require('./memoryProtocol');
 const resolution = require('./memoryEvidenceResolution');
-const { isCoreIdentity } = require('./memoryConfig');
+const { isCoreIdentity, isCoreIdentityComposite } = require('./memoryConfig');
 
 const CATEGORIES = Object.freeze(['person','pet','organization','place','event','consumed','hobby','project','object','term']);
 const SCHEMA = `
@@ -119,7 +119,8 @@ function resolveIdentity(db, decision) {
         return { outcome: decision.outcome, entity_id: null };
     }
     const name = String(decision.name || '').trim();
-    if (!name || isCoreIdentity(name) || !CATEGORIES.includes(decision.category)) protocol.fail('identity_invalid');
+    if (!name || isCoreIdentity(name) || isCoreIdentityComposite(name)
+        || !CATEGORIES.includes(decision.category)) protocol.fail('identity_invalid');
     const aliases = validateAliases(input.claims, decision.aliases || []);
     return db.transaction(() => {
         let entity = db.prepare(`SELECT id,name,aliases FROM entity_profiles
