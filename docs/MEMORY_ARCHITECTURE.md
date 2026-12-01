@@ -71,11 +71,13 @@ Classification 与后续 Node Review 继承原 job priority。来源变化或不
 
 星座分为发现、身份、准入三个阶段：
 
-1. `memoryConstellationDiscovery.js` 只接受可用证据池 Fragment 证据，并要求候选名称出现在正文或引文中。
+1. `memoryConstellationDiscovery.js` 只接受可用证据池 Fragment 证据，并要求候选名称出现在正文或引文中。发现快照从锚 Fragment 提取书名号、间隔号、ASCII 专名和汉字结构词元，按词元分别搜索；最多进行两轮有界扩展，使同时含译名与原名的 Fragment 可以桥接仅含另一名称的证据。快照只提供当前仍合格的闭合证据 ID，跨 Fragment 提案必须回传 cluster hash。
 2. `memoryConstellationIdentity.js` 解析身份和逐字有据的别名；核心 user/assistant 身份以及同时包含两者名称的组合壳，都不能作为普通第三方 Profile 创建。
 3. `memoryConstellation.js` 决定 admitted、contained 或 rejected；普通细节不能以 admitted 方式独立成星。
 
 身份 resolved 不等于准入完成。`same_as / part_of / related` 的正式关系发布仍是 Roadmap；保留旧表不代表已经有权威关系 writer。
+
+发现合同要求候选使用证据中逐字出现的稳定本体名词，而不是一次性动作短语；中英文等价名称应合并为一个实体，其他名称只能作为有逐字来源的别名。词元抽取只做语言结构识别，不用人物、设备或作品词表替模型做模糊语义判断。
 
 ## Episode 与 Saga
 

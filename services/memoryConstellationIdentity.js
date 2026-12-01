@@ -107,6 +107,31 @@ function validateAliases(claims, aliases) {
     });
 }
 
+function supportedName(claims, value) {
+    const expected = normalize(value);
+    return !!expected && claims.some(claim => normalize([claim.body,
+        ...claim.sources.map(source => source.quote)].join('\n')).includes(expected));
+}
+
+function aliasesForEntity(row) {
+    try {
+        const aliases = JSON.parse(row?.aliases || '[]');
+        return Array.isArray(aliases) ? aliases : [];
+    } catch (_) {
+        return [];
+    }
+}
+
+function findExistingEntity(db, names) {
+    const wanted = new Set((names || []).map(normalize).filter(Boolean));
+    if (!wanted.size) return null;
+    const matches = db.prepare(`SELECT id,name,aliases FROM entity_profiles
+        WHERE COALESCE(memory_scope,'default')='default' ORDER BY id`).all().filter(row =>
+        [row.name, ...aliasesForEntity(row)].some(value => wanted.has(normalize(value))));
+    if (matches.length > 1) protocol.fail('identity_existing_match_ambiguous');
+    return matches[0] || null;
+}
+
 function resolveIdentity(db, decision) {
     const input = snapshot(db, decision.candidateId);
     if (input.status !== 'pending') protocol.fail('identity_candidate_not_pending');
@@ -121,10 +146,12 @@ function resolveIdentity(db, decision) {
     const name = String(decision.name || '').trim();
     if (!name || isCoreIdentity(name) || isCoreIdentityComposite(name)
         || !CATEGORIES.includes(decision.category)) protocol.fail('identity_invalid');
+    if (!supportedName(input.claims, name)) protocol.fail('identity_name_not_exact');
     const aliases = validateAliases(input.claims, decision.aliases || []);
     return db.transaction(() => {
-        let entity = db.prepare(`SELECT id,name,aliases FROM entity_profiles
-            WHERE LOWER(name)=LOWER(?) AND COALESCE(memory_scope,'default')='default'`).get(name);
+        const supportedProposedName = supportedName(input.claims, input.proposed_name)
+            ? [input.proposed_name] : [];
+        let entity = findExistingEntity(db, [name, ...supportedProposedName, ...aliases.map(alias => alias.value)]);
         if (!entity) {
             const inserted = db.prepare(`INSERT INTO entity_profiles(name,category,status,aliases,memory_scope)
                 VALUES(?,?,'seed','[]','default')`).run(name, decision.category);
@@ -155,4 +182,5 @@ function resolveIdentity(db, decision) {
     })();
 }
 
-module.exports = { SCHEMA, CATEGORIES, normalize, createCandidate, snapshot, resolveIdentity };
+module.exports = { SCHEMA, CATEGORIES, normalize, createCandidate, snapshot, supportedName,
+    findExistingEntity, resolveIdentity };

@@ -61,6 +61,15 @@ npm run test:memory-extensions
 - 向量 receipt、远端 metadata 核验、release prepare/activate、投影变化 fail-closed 和显式 rollback；
 - 每日模型预算、单飞和过期租约恢复。
 
+## 跨 Fragment 星座发现
+
+```bash
+SANCTUARY_ENCRYPTION_KEY=$(openssl rand -hex 32) \
+npm run test:memory-discovery-intuition
+```
+
+使用完全虚构的创作者与器材名，验证间隔号/ASCII 词元、按词元跨日召回、译名与原名的两跳桥接、闭合证据 ID、cluster CAS，以及逐字别名阻止同一实体重复建星座。
+
 ## 派生状态健康与修复
 
 ```bash

@@ -20,6 +20,7 @@
     "test:memory-correction-feedback": "node tests/memory_correction_feedback.js",
     "test:memory-emotional-weight": "node tests/emotional_weight_contracts.js",
     "test:memory-possessions": "node tests/memory_possessions_and_retrieval.js",
+    "test:memory-discovery-intuition": "node tests/memory_constellation_discovery_intuition.js",
     "test:memory-v126-upgrade": "node tests/memory_v120_upgrade.js",
     "test:memory-v125-upgrade": "npm run test:memory-v126-upgrade",
     "test:memory-v124-upgrade": "npm run test:memory-v126-upgrade",
