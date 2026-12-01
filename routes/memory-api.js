@@ -1372,49 +1372,47 @@ router.put('/api/fragment/:id', requireAuth, (req, res) => {
     const db = getDb();
     const { emotional_weight, status, content, entity } = req.body;
     try {
-        const existing = db.prepare(`SELECT id FROM memory_fragments WHERE id = ?`).get(req.params.id);
-        if (!existing) return res.status(404).json({ error: '碎片不存在' });
-
-        const updates = [];
-        const params = [];
+        const changes = {};
         if (emotional_weight !== undefined) {
             const parsed = parseFloat(emotional_weight);
             if (!Number.isFinite(parsed)) {
                 return res.status(400).json({ error: 'emotional_weight 必须是 0 到 1 之间的数字' });
             }
-            updates.push('emotional_weight = ?');
-            params.push(normalizeEmotionalWeight(parsed));
+            changes.emotional_weight = normalizeEmotionalWeight(parsed);
         }
         if (status) {
-            updates.push('status = ?');
-            params.push(status);
+            if (status === 'deleted') return res.status(400).json({ error: '删除碎片请使用 DELETE 接口' });
+            changes.status = status;
         }
         if (content !== undefined) {
-            updates.push('content = ?');
-            params.push(content);
+            if (typeof content !== 'string' || !content.trim())
+                return res.status(400).json({ error: 'content 必须是非空字符串' });
+            changes.content = content.trim();
         }
         if (entity !== undefined) {
-            updates.push('entity = ?');
-            params.push(entity);
+            changes.entity = entity;
         }
 
-        if (updates.length === 0) return res.status(400).json({ error: '没有要更新的字段' });
+        if (Object.keys(changes).length === 0) return res.status(400).json({ error: '没有要更新的字段' });
 
-        params.push(req.params.id);
-        db.prepare(`UPDATE memory_fragments SET ${updates.join(', ')} WHERE id = ?`).run(...params);
-        res.json({ success: true });
+        const fragment = require('../services/memoryFragmentMutation').update(db, req.params.id, changes);
+        res.json({ success: true, fragment });
     } catch (e) {
+        if (e.code === 'fragment_missing') return res.status(404).json({ error: '碎片不存在' });
+        if (e.code === 'fragment_id_invalid') return res.status(400).json({ error: '碎片 ID 无效' });
+        if (e.code === 'fragment_ledger_edit_requires_correction')
+            return res.status(409).json({ error: '该碎片已有迁移证据账本，请通过纠正流程生成替代碎片' });
         console.error('[fragment API] 更新失败:', e.message);
         res.status(500).json({ error: e.message });
     }
 });
 
-// DELETE /api/fragment/:id — 真删除碎片 + 级联降权同源碎片
+// DELETE /api/fragment/:id — 撤下权威碎片并失效所有派生投影；保留来源审计链
 router.delete('/api/fragment/:id', requireAuth, async (req, res) => {
     const db = getDb();
     try {
-        const frag = db.prepare(`SELECT id, content, source_msg_ids, emotional_weight FROM memory_fragments WHERE id = ?`).get(req.params.id);
-        if (!frag) return res.status(404).json({ error: '碎片不存在' });
+        const removed = require('../services/memoryFragmentMutation').softDelete(db, req.params.id);
+        const frag = removed.fragment;
 
         // 保存来源快照并立即应用一次幂等纠正反馈。
         try {
@@ -1434,12 +1432,12 @@ router.delete('/api/fragment/:id', requireAuth, async (req, res) => {
             console.error(`ChromaDB delete fragment_${frag.id} failed:`, e.message);
         }
 
-        // 真删除
-        db.prepare(`DELETE FROM memory_fragments WHERE id = ?`).run(frag.id);
-        console.log(`🗑️ Fragment hard-deleted: #${frag.id} "${(frag.content || '').slice(0, 50)}"`);
-        res.json({ success: true, correctionRecorded: true });
+        console.log(`Fragment retired: #${frag.id} "${(frag.content || '').slice(0, 50)}"`);
+        res.json({ success: true, retired: true, correctionRecorded: true });
 
     } catch (e) {
+        if (e.code === 'fragment_missing') return res.status(404).json({ error: '碎片不存在' });
+        if (e.code === 'fragment_id_invalid') return res.status(400).json({ error: '碎片 ID 无效' });
         console.error(`❌ DELETE /api/fragment/${req.params.id}:`, e.message);
         res.status(500).json({ error: e.message });
     }

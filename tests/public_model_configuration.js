@@ -126,6 +126,12 @@ const scribeSource = fs.readFileSync(path.join(repoRoot, 'services', 'scribe.js'
 assert(!scribeSource.includes('API_CONFIG_ID: 52'));
 assert(!scribeSource.includes("get(SCRIBE_CONFIG.API_CONFIG_ID)"));
 
+const archivistSource = fs.readFileSync(path.join(repoRoot, 'services', 'archivist.js'), 'utf8');
+assert(!archivistSource.includes('ARCHIVIST_LLM_CONFIG_ID = 36'));
+assert(!archivistSource.includes('ARCHIVIST_VERIFY_CONFIG_ID = 38'));
+assert(archivistSource.includes('MEMORY_ARCHIVIST_LLM_CONFIG'));
+assert(archivistSource.includes('MEMORY_ARCHIVIST_VERIFY_CONFIG'));
+
 const summarySource = fs.readFileSync(path.join(repoRoot, 'services', 'summary.js'), 'utf8');
 assert(!summarySource.includes('gemini-3.1-flash-lite'));
 

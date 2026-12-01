@@ -35,6 +35,7 @@
     "memory:health:verify": "node scripts/memory_health.js check --remote --deep",
     "memory:health:repair": "node scripts/memory_health.js repair",
     "test:llm-config": "node tests/public_model_configuration.js",
+    "test:issue-regressions": "node tests/memory_issue_regressions.js",
     "check:docs": "node scripts/check_docs.js",
     "check:privacy": "node scripts/check_public_privacy.js",
     "test:ssrf": "node tests/ssrf_validation.js",

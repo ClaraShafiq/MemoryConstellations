@@ -44,8 +44,11 @@ archivistEvents.setMaxListeners(20);
 // Constants
 // ═══════════════════════════════════════════════════════
 
-const ARCHIVIST_LLM_CONFIG_ID = 36;  // [书库]DS — 主题提案/树审计/关系发现
-const ARCHIVIST_VERIFY_CONFIG_ID = 38;  // [心跳]flash — 分类校验/insight，便宜够用
+// Public deployments cannot share one installation's numeric api_configs ids.
+// An unset override deliberately falls back to that deployment's default model.
+const ARCHIVIST_LLM_CONFIG_ID = process.env.MEMORY_ARCHIVIST_LLM_CONFIG || null;
+const ARCHIVIST_VERIFY_CONFIG_ID = process.env.MEMORY_ARCHIVIST_VERIFY_CONFIG
+    || ARCHIVIST_LLM_CONFIG_ID;
 
 const TICK_INTERVAL_MS = 2 * 60 * 1000;       // Agent 循环 tick 间隔
 // 从 memory_config.json 读取深循环触发间隔（默认 60 分钟）
@@ -1428,6 +1431,21 @@ function buildLandscapeIndex() {
 //     + size penalty + LLM verification (only in full mode). Person categories excluded.
 // ═══════════════════════════════════════════════════════
 
+function loadUnclassifiedFragments(db) {
+    return db.prepare(`
+        SELECT mf.id, mf.content, mf.emotional_weight, mf.created_at
+        FROM memory_fragments mf
+        -- The classifier intentionally accepts consolidated/cooling fragments:
+        -- another pipeline may advance lifecycle state before entity links exist.
+        -- Entity profile readers already accept all three states.
+        WHERE mf.status IN ('active', 'consolidated', 'cooling')
+          AND mf.source NOT IN ('music', 'book')
+          AND mf.id NOT IN (SELECT DISTINCT fragment_id FROM fragment_entities)
+        ORDER BY mf.created_at DESC
+        LIMIT 200
+    `).all();
+}
+
 async function classifyFragments(opts = {}) {
     if (modernProtocolEnabled()) return { classified: 0, skipped: true, reason: 'modern_memory_protocol' };
     const { lightweight = false } = opts;
@@ -1440,19 +1458,7 @@ async function classifyFragments(opts = {}) {
     // Exclude music listening logs and book reading logs — they're data exhaust,
     // not memory fragments about people/places/events/works. Harvested separately
     // by musicMemoryExtractor / bookMemoryExtractor. Not classified into entity graph.
-    const unclassified = db.prepare(`
-        SELECT mf.id, mf.content, mf.emotional_weight, mf.created_at
-        FROM memory_fragments mf
-        // ⚠️ 入口含 consolidated/cooling：整合跑完会把碎片改成 'consolidated'，
-        // 而另一条管线也在抢同一批碎片——谁先到谁说了算。碎片一旦被写成 episode
-        // 就永久退出分类，fragment_entities 的链接再也不会建立。
-        // 配套是通的：实体概述读碎片时本来就认这三个状态。
-        WHERE mf.status IN ('active', 'consolidated', 'cooling')
-          AND mf.source NOT IN ('music', 'book')
-          AND mf.id NOT IN (SELECT DISTINCT fragment_id FROM fragment_entities)
-        ORDER BY mf.created_at DESC
-        LIMIT 200
-    `).all();
+    const unclassified = loadUnclassifiedFragments(db);
 
     if (unclassified.length === 0) {
         return { classified: 0 };
@@ -5965,6 +5971,7 @@ module.exports = {
     _mentionWeight,
     _aliasAmbiguous,
     _entityMentionOwners,
+    loadUnclassifiedFragments,
     // 关系表体检 + 标签桥（导出供一次性清理脚本 + 探针复用）
     reviewEntityRelations,
     discoverTagRelations,
