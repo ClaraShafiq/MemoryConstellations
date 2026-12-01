@@ -68,7 +68,7 @@ SANCTUARY_ENCRYPTION_KEY=$(openssl rand -hex 32) \
 npm run test:memory-discovery-intuition
 ```
 
-使用完全虚构的创作者与器材名，验证间隔号/ASCII 词元、按词元跨日召回、译名与原名的两跳桥接、闭合证据 ID、cluster CAS，以及逐字别名阻止同一实体重复建星座。
+使用完全虚构的创作者与器材名，验证间隔号/ASCII 词元、按词元跨日召回、译名与原名的两跳桥接、闭合证据 ID、cluster CAS、verified Profile 与在途候选语义防重、embedding 缓存、异步依赖失败降级，以及逐字别名阻止同一实体重复建星座。
 
 ## 派生状态健康与修复
 

@@ -57,6 +57,13 @@ function snapshotForJob(db, job) {
     return Object.freeze({ job: publicJob(job), input });
 }
 
+async function enrichedSnapshotForJob(db, job, options = {}) {
+    const packet = snapshotForJob(db, job);
+    if (job.stage !== 'constellation_discovery') return packet;
+    const input = await discovery.enrichSnapshot(db, packet.input, options.discoveryOptions || {});
+    return Object.freeze({ job: packet.job, input: Object.freeze(input) });
+}
+
 function apply(db, proposed, { priority = protocol.BACKFILL_JOB_PRIORITY } = {}) {
     const action = policy.validate(proposed);
     switch (action.type) {
@@ -98,7 +105,7 @@ function assertMatchesJob(job, action) {
 }
 
 async function runLeased(db, stage, backend, { limit = 10, priorityBand = 'current',
-    targetType = null, targetId = null } = {}) {
+    targetType = null, targetId = null, discoveryOptions = null } = {}) {
     if (!backend || typeof backend.propose !== 'function') protocol.fail('codex_backend_invalid');
     const jobs = protocol.leaseJobs(db, stage, { limit, priorityBand, targetType, targetId });
     const results = [];
@@ -113,7 +120,7 @@ async function runLeased(db, stage, backend, { limit = 10, priorityBand = 'curre
                 }
             }
             require('./memoryModelBudget').reserve(db, 'maintenance');
-            const action = await backend.propose(snapshotForJob(db, job));
+            const action = await backend.propose(await enrichedSnapshotForJob(db, job, { discoveryOptions }));
             policy.validate(action);
             assertMatchesJob(job, action);
             const result = apply(db, action, { priority: job.priority });
@@ -129,4 +136,4 @@ async function runLeased(db, stage, backend, { limit = 10, priorityBand = 'curre
     return results;
 }
 
-module.exports = { apply, assertMatchesJob, snapshotForJob, runLeased };
+module.exports = { apply, assertMatchesJob, snapshotForJob, enrichedSnapshotForJob, runLeased };

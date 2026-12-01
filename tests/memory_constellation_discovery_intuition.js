@@ -15,6 +15,7 @@ async function main() {
     const search = require('../services/memorySearchProjection');
     const discovery = require('../services/memoryConstellationDiscovery');
     const identity = require('../services/memoryConstellationIdentity');
+    const codex = require('../services/memoryCodexExecutor');
     const { USER, AI } = require('../services/memoryConfig');
 
     db.prepare("INSERT INTO chats(id,name) VALUES(1,'Fictional Discovery Test')").run();
@@ -67,6 +68,47 @@ async function main() {
     assert.ok(translatedHint.days >= 3);
     assert.match(input.contract.naming, /stable ontology noun/);
     assert.match(input.contract.multilingual, /translated and original-language names/);
+    assert.match(input.contract.deduplication, /advisory semantic containment context/);
+
+    const semanticEntity = db.prepare(`INSERT INTO entity_profiles(name,category,status,aliases,memory_scope)
+        VALUES('Aurora Archive','hobby','active','[]','default')`).run();
+    const inFlight = identity.createCandidate(db, { claimIds: [translated.claim.id],
+        name: 'Starlight Catalogue', category: 'hobby' });
+    const embedCalls = new Map();
+    const embed = async text => {
+        embedCalls.set(text, (embedCalls.get(text) || 0) + 1);
+        if (text.includes('Starlight Catalogue')) return [0.99, 0.01];
+        return [1, 0];
+    };
+    const enriched = await discovery.enrichSnapshot(db, input, {
+        queryProfiles: async (_db, _text, _limit, queryOptions) => {
+            assert.equal(queryOptions.targetType, 'profile');
+            return [{ target_type: 'profile', target_id: Number(semanticEntity.lastInsertRowid),
+                projection_key: `profile:${semanticEntity.lastInsertRowid}:facts`, vector_distance: 0.08 }];
+        },
+        embed,
+    });
+    assert.ok(enriched.existing_entities.some(item => item.name === 'Aurora Archive'
+        && item.retrieval_channels.includes('semantic')));
+    assert.ok(enriched.existing_candidates.some(item => item.id === inFlight.id));
+    assert.equal(enriched.semantic_recall.status, 'available');
+    assert.equal(enriched.allowed_evidence_ids.length, input.allowed_evidence_ids.length,
+        '语义防重上下文不得扩张证据闭包');
+    const packet = await codex.enrichedSnapshotForJob(db, {
+        id: 77, stage: 'constellation_discovery', target_type: 'claim', target_id: anchor.claim.id,
+        input_revision: input.revision, input_hash: input.evidence_fingerprint, priority: 100,
+    }, { discoveryOptions: { queryProfiles: async () => [], embed } });
+    assert.ok(packet.input.existing_candidates.some(item => item.id === inFlight.id));
+    await discovery.enrichSnapshot(db, input, { queryProfiles: async () => [], embed });
+    assert.ok([...embedCalls.values()].every(count => count === 1), '同一 embedding provider 应复用有界缓存');
+
+    const degraded = await discovery.enrichSnapshot(db, input, {
+        queryProfiles: async () => { throw new Error('fictional_vector_unavailable'); },
+        embed: async () => { throw new Error('fictional_embedding_unavailable'); },
+    });
+    assert.equal(degraded.semantic_recall.status, 'unavailable');
+    assert.deepEqual(degraded.allowed_evidence_ids, input.allowed_evidence_ids);
+    assert.deepEqual(degraded.existing_entities, input.existing_entities);
 
     const claimIds = [anchor.claim.id, translated.claim.id, bridge.claim.id, original.claim.id];
     const baseDecision = { claimId: anchor.claim.id, expectedRevision: input.revision,

@@ -8,7 +8,11 @@ const KINDS = Object.freeze(['lasting_identity', 'ongoing_theme', 'meaningful_pl
 const MAX_HINTS = 32;
 const MAX_QUERY_HINTS = 20;
 const MAX_RELATED_EVIDENCE = 12;
+const MAX_SEMANTIC_ENTITIES = 12;
+const MAX_IN_FLIGHT_CANDIDATES = 12;
+const MAX_EMBEDDING_CACHE = 256;
 const DISCOVERY_DOMAINS = new Set(['user_statement', 'observed_activity', 'interaction', 'correction']);
+const embeddingCaches = new WeakMap();
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS memory_constellation_discovery_candidates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -146,6 +150,135 @@ function existingEntities(db, hints) {
     })() }));
 }
 
+function cosineSimilarity(left, right) {
+    if (!Array.isArray(left) || !Array.isArray(right) || !left.length || left.length !== right.length) return null;
+    let dot = 0;
+    let leftNorm = 0;
+    let rightNorm = 0;
+    for (let index = 0; index < left.length; index++) {
+        const a = Number(left[index]);
+        const b = Number(right[index]);
+        if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+        dot += a * b;
+        leftNorm += a * a;
+        rightNorm += b * b;
+    }
+    if (!leftNorm || !rightNorm) return null;
+    return dot / (Math.sqrt(leftNorm) * Math.sqrt(rightNorm));
+}
+
+async function cachedEmbedding(embed, text) {
+    if (typeof embed !== 'function') throw new Error('constellation_discovery_embedding_unavailable');
+    let cache = embeddingCaches.get(embed);
+    if (!cache) {
+        cache = new Map();
+        embeddingCaches.set(embed, cache);
+    }
+    const key = String(text || '').normalize('NFKC').trim();
+    if (cache.has(key)) {
+        const value = cache.get(key);
+        cache.delete(key);
+        cache.set(key, value);
+        return value;
+    }
+    const value = await embed(key);
+    cache.set(key, value);
+    while (cache.size > MAX_EMBEDDING_CACHE) cache.delete(cache.keys().next().value);
+    return value;
+}
+
+function entityRow(db, entityId) {
+    const row = db.prepare(`SELECT id,name,category,status,aliases FROM entity_profiles
+        WHERE id=? AND COALESCE(memory_scope,'default')='default'
+          AND status IN('active','dormant','seed','contained')`).get(entityId);
+    if (!row) return null;
+    let aliases = [];
+    try { aliases = JSON.parse(row.aliases || '[]'); } catch (_) { /* invalid legacy aliases stay empty */ }
+    return { ...row, aliases };
+}
+
+function mergeEntities(lexical, semantic) {
+    const merged = new Map();
+    for (const row of lexical || []) merged.set(Number(row.id), { ...row, retrieval_channels: ['lexical'] });
+    for (const row of semantic || []) {
+        const id = Number(row.id);
+        const current = merged.get(id);
+        if (current) {
+            current.retrieval_channels = [...new Set([...(current.retrieval_channels || []), 'semantic'])];
+            current.semantic_distance = row.semantic_distance;
+        } else merged.set(id, { ...row, retrieval_channels: ['semantic'] });
+    }
+    return [...merged.values()].slice(0, 20);
+}
+
+async function semanticEntities(db, queryText, { queryProfiles = require('./memoryVectorProjection').query,
+    vectorOptions, limit = MAX_SEMANTIC_ENTITIES } = {}) {
+    const rows = await queryProfiles(db, queryText, Math.max(limit * 3, 20),
+        { ...(vectorOptions || {}), targetType: 'profile' });
+    const matches = new Map();
+    for (const row of rows || []) {
+        if (row.target_type !== 'profile') continue;
+        const entity = entityRow(db, Number(row.target_id));
+        if (!entity) continue;
+        const distance = row.vector_distance === null || row.vector_distance === undefined
+            ? null : Number(row.vector_distance);
+        const previous = matches.get(entity.id);
+        if (!previous || (Number.isFinite(distance)
+            && (!Number.isFinite(previous.semantic_distance) || distance < previous.semantic_distance))) {
+            matches.set(entity.id, { ...entity,
+                semantic_distance: Number.isFinite(distance) ? distance : null,
+                semantic_projection_key: row.projection_key });
+        }
+    }
+    return [...matches.values()].sort((a, b) => (a.semantic_distance ?? Infinity) - (b.semantic_distance ?? Infinity)
+        || Number(a.id) - Number(b.id)).slice(0, limit);
+}
+
+async function semanticInFlightCandidates(db, queryText, { embed = require('./memory').getLocalEmbedding,
+    limit = MAX_IN_FLIGHT_CANDIDATES, minSimilarity = 0.15 } = {}) {
+    const rows = db.prepare(`SELECT id,proposed_name,proposed_category,status,input_hash,updated_at
+        FROM memory_constellation_candidates
+        WHERE scope='default' AND status IN('pending','identity_resolved')
+          AND proposed_name IS NOT NULL AND TRIM(proposed_name)!=''
+        ORDER BY updated_at DESC,id DESC LIMIT 48`).all();
+    if (!rows.length) return [];
+    const queryEmbedding = await cachedEmbedding(embed, queryText);
+    const scored = [];
+    for (const row of rows) {
+        const candidateText = `${row.proposed_name}\n${row.proposed_category || ''}`;
+        const similarity = cosineSimilarity(queryEmbedding, await cachedEmbedding(embed, candidateText));
+        scored.push(similarity === null ? null : { id: row.id, name: row.proposed_name,
+            category: row.proposed_category, status: row.status, input_hash: row.input_hash,
+            semantic_similarity: similarity });
+    }
+    return scored.filter(row => row && row.semantic_similarity >= minSimilarity)
+        .sort((a, b) => b.semantic_similarity - a.semantic_similarity || Number(a.id) - Number(b.id))
+        .slice(0, limit);
+}
+
+async function enrichSnapshot(db, input, options = {}) {
+    const queryText = [input.body, ...(input.lexical_hints || []).slice(0, 8).map(item => item.hint)]
+        .filter(Boolean).join('\n');
+    const errors = [];
+    let semantic = [];
+    let inFlight = [];
+    try { semantic = await semanticEntities(db, queryText, options); } catch (_) {
+        errors.push('verified_profiles_unavailable');
+    }
+    try { inFlight = await semanticInFlightCandidates(db, queryText, options); } catch (_) {
+        errors.push('in_flight_candidates_unavailable');
+    }
+    return { ...input,
+        existing_entities: mergeEntities(input.existing_entities, semantic),
+        existing_candidates: inFlight,
+        semantic_recall: {
+            status: errors.length ? (semantic.length || inFlight.length ? 'partial' : 'unavailable') : 'available',
+            verified_profile_matches: semantic.length,
+            in_flight_candidate_matches: inFlight.length,
+            errors,
+        } };
+}
+
 function snapshot(db, claimId) {
     const claim = readyEvidence(db, claimId);
     if (!claim) protocol.fail('constellation_discovery_claim_not_ready');
@@ -162,6 +295,7 @@ function snapshot(db, claimId) {
             naming: 'Use a concise stable ontology noun found verbatim in offered evidence, never a one-time action phrase.',
             multilingual: 'Equivalent translated and original-language names are one identity; keep one supported primary name and submit other exact forms as identity aliases.',
             evidence: 'claimIds may reference only allowed_evidence_ids and must include claim_id. Multi-evidence proposals must echo clusterHash.',
+            deduplication: 'existing_entities and existing_candidates are advisory semantic containment context, not evidence. Prefer contained or rejected over creating a duplicate identity.',
         },
         cluster_hash: clusterHash, allowed_evidence_ids: evidence.map(item => item.id),
         related_evidence: related.map(item => ({ id: item.id, revision: item.revision,
@@ -218,4 +352,6 @@ function commit(db, decision) {
 }
 
 module.exports = { SCHEMA, KINDS, MAX_HINTS, MAX_QUERY_HINTS, MAX_RELATED_EVIDENCE,
-    lexicalHintCandidates, relatedEvidence, snapshot, commit };
+    MAX_SEMANTIC_ENTITIES, MAX_IN_FLIGHT_CANDIDATES, lexicalHintCandidates, relatedEvidence,
+    existingEntities, cosineSimilarity, semanticEntities, semanticInFlightCandidates, enrichSnapshot,
+    snapshot, commit };

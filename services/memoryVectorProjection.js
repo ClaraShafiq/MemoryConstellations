@@ -246,10 +246,12 @@ async function repairRemote(db, { execute = false, transport = require('./memory
 }
 
 async function query(db, text, limit = 8, { transport = require('./memory').chromaDBOperation,
-    embed = require('./memory').getLocalEmbedding } = {}) {
+    embed = require('./memory').getLocalEmbedding, targetType = null } = {}) {
     const embedding = await embed(text);
-    const response = await transport('query', { embedding, query_text: text, n_results: limit,
-        min_similarity: 0.15, collection_name: COLLECTION });
+    const request = { embedding, query_text: text, n_results: limit,
+        min_similarity: 0.15, collection_name: COLLECTION };
+    if (targetType) request.where = { target_type: targetType };
+    const response = await transport('query', request);
     const ids = response.ids?.[0] || [];
     const metadata = response.metadatas?.[0] || [];
     const distances = response.distances?.[0] || [];
@@ -262,6 +264,7 @@ async function query(db, text, limit = 8, { transport = require('./memory').chro
         if (meta.projection_key !== receipt.projection_key || meta.source_hash !== receipt.source_hash
             || Number(meta.revision) !== Number(receipt.revision)) continue;
         const row = db.prepare('SELECT * FROM memory_search_projection WHERE projection_key=?').get(receipt.projection_key);
+        if (targetType && row?.target_type !== targetType) continue;
         if (row && require('./memoryReadPolicy').projectionCurrent(db, row)) rows.push({ ...row,
             text: protocol.decrypt(row.text_enc), metadata: JSON.parse(row.metadata_json),
             vector_distance: Number.isFinite(Number(distances[i])) ? Number(distances[i]) : null });

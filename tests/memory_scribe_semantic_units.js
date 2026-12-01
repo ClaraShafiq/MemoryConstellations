@@ -74,6 +74,8 @@ async function main() {
     assert.match(prompt.system, /same chat, speaker, and timestamp/);
     assert.match(prompt.system, /Each evidence message_id may appear at most once/);
     assert.match(prompt.system, /memory_type/);
+    assert.match(prompt.system, /only controls the current interaction mode/);
+    assert.match(prompt.system, /do not manufacture an event merely because the interaction ended/);
 
     console.log(JSON.stringify({ ok: true, schema: 126, contract: scribe.CONTRACT,
         attempts: result.extraction_attempts, observations: result.observations_written }));

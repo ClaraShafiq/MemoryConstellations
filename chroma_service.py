@@ -72,6 +72,7 @@ class QueryRequest(BaseModel):
     query_text: str = ''
     min_similarity: float = 0.20
     collection_name: str | None = 'memories_collection'
+    where: dict | None = None
 
 class EmbedRequest(BaseModel):
     text: str
@@ -154,11 +155,14 @@ def api_delete(req: DeleteRequest):
 def api_query(req: QueryRequest):
     col = get_collection(req.collection_name)
     n = req.n_results
-    raw = col.query(
-        query_embeddings=[req.embedding],
-        n_results=max(n * 3, 30),  # 补偿陈旧碎片占位，让新条目有机会进池
-        include=['metadatas', 'distances']
-    )
+    query_args = {
+        'query_embeddings': [req.embedding],
+        'n_results': max(n * 3, 30),  # 补偿陈旧碎片占位，让新条目有机会进池
+        'include': ['metadatas', 'distances'],
+    }
+    if req.where:
+        query_args['where'] = req.where
+    raw = col.query(**query_args)
 
     # 过滤和加权（与原 chroma_helper 一致）
     filtered = {'ids': [[]], 'distances': [[]], 'metadatas': [[]]}

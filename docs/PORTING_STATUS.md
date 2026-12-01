@@ -5,14 +5,14 @@
 | 能力 | 分类 | 公共落点 | 说明 |
 |---|---|---|---|
 | Scribe 完整语义观察、来源绑定、复合游标 | 直接移植并泛化 | `memoryScribe.js`、`memoryConversationSubjects.js` | 同批次先整体理解；输出闭集 memory_type；主体改为 user/assistant/third_party/unknown；支持精确消息重放 |
-| Scribe 完整性审计 | 按公共闭集适配 | `memoryScribe.js` | 同批次过度拆分会重试；拒绝缺对象/含糊对象；同消息多段证据收拢为连续逐字引文 |
+| Scribe 完整性审计 | 按公共闭集适配 | `memoryScribe.js`、`scribe.js` | 同批次过度拆分会重试；拒绝缺对象/含糊对象；同消息多段证据收拢为连续逐字引文；当场模式/格式/设备流程控制默认不入库，亲密互动结束不单独凑 event |
 | 失败不越过、60→30→15、自适应冷却 | 直接移植 | `memoryScribe.js` | 三次稳定失败后一小时冷却 |
 | Fragment 直读、职责推导、Classification、Node Review | 同步当前架构 | `memoryFragmentEvidence.js`、`memoryProtocol.js` 及下游 service | Fragment 是权威观察；职责从结构化观察确定性推导；旧 Claim 仅保留 ID/来源账本 |
 | Active Possessions | 按公共 Fragment 主链重构 | `memoryPossessions.js`、`memoryCodexExecutor.js`、`memorySearchProjection.js` | 稳定排他槽位、来源 revision/fingerprint、目标卡 CAS、事务替换、SQL/向量投影；不带任何部署卡片 |
 | Claim 物理拔除与兼容迁移 | 同步当前架构 | `database.js` v125、`memoryFragmentEvidence.js` | 保留旧证据 ID 与 Episode/Profile 引用，重建外键后删除 Claim/Review/Duty/Recovery 表 |
 | 唯一命名物件完整属性组 | 公共闭集适配 | `memoryNodeReview.js`、`memoryEvidenceResolution.js` | 仅唯一 object/item/artifact 锚允许组审；事件仍保持 event Duty |
 | 待裁决证据池 | 直接移植并扩展 | `memoryEvidenceResolution.js` | 不变指纹进入 deferred；变化后才重开 |
-| 星座发现、身份、别名、准入 | 适配现有实体表 | `memoryConstellationDiscovery.js`、`memoryConstellationIdentity.js`、`memoryConstellation.js` | 跨 Fragment 按词元召回、双语两跳桥接、证据闭包与 cluster CAS；`person` 可用；核心身份及双方组合壳隔离；别名要求逐字证据并参与去重 |
+| 星座发现、身份、别名、准入 | 适配现有实体表 | `memoryConstellationDiscovery.js`、`memoryConstellationIdentity.js`、`memoryConstellation.js` | 跨 Fragment 按词元召回、双语两跳桥接、证据闭包与 cluster CAS；事务外召回 verified Profile 与在途候选用于语义防重，失败时退回词面快照；`person` 可用；核心身份及双方组合壳隔离；别名要求逐字证据并参与去重 |
 | Episode Candidate / Episode / Saga | 适配现有 `memories` 与 `memory_sagas` | `memoryEpisodeCandidates.js`、`episodeWriter.js`、`memorySagaProjection.js` | Candidate 自动进入受控发布 job；Saga 忽略已归档 Episode 并进入检索投影 |
 | Facts / Status 差量发布 | 新增 v2 字段格式并收紧 | `memoryProfileFields.js` | 字段级 input hash；Facts 排除 event/current；不确定属性不得去限定词 |
 | Judgment facet 差量发布 | 新增 v2 字段格式 | `memoryProfileFields.js` | `add/reinforce/revise/withdraw`；只接受 assistant 态度或审核 seed |
