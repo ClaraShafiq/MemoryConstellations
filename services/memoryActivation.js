@@ -15,6 +15,13 @@ const VALID_KINDS = Object.freeze([
 ]);
 const MAX_RECENT_TIMESTAMPS = 10;
 const ACTIVATION_COOLDOWN_MS = 30 * 60 * 1000;
+const REPLY_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+const IOR_DECAYS = Object.freeze([0.60, 0.75, 0.85, 0.92]);
+const EXPOSURE_RING_TURNS = 4;
+const EXPOSURE_RING_TTL_MS = 45 * 60 * 1000;
+const MMR_LAMBDA = 0.72;
+const SALIENCE_SCORE_FLOOR = 0.94;
+const SALIENCE_SCORE_MAX = 1.08;
 const RECALL_SESSION_TTL_MS = 15 * 60 * 1000;
 const DECAY_EXPONENT = 0.5;
 const MIN_AGE_DAYS = 1 / 24;
@@ -45,6 +52,7 @@ CREATE INDEX IF NOT EXISTS idx_memory_activation_lookup
 
 const readyCache = new WeakMap();
 const recallSessionCache = new WeakMap();
+const exposureRingCache = new WeakMap();
 
 const GENERIC_FINGERPRINT_STOP = new Set([
     'user', 'assistant', 'the', 'and', 'for', 'that', 'with', 'from', 'this',
@@ -253,18 +261,71 @@ function loadEntityFanMap(db, entityIds) {
 // 二、ACT-R 基础激活度（Base-Level Activation）
 // =================================================================
 
+function computeSalience({
+    emotionalWeight = null,
+    emotional_weight = null,
+    priority = null,
+    source = null,
+    type = null,
+    isCorrection = false,
+} = {}) {
+    const rawEw = emotional_weight ?? emotionalWeight;
+    const ew = rawEw == null || !Number.isFinite(Number(rawEw))
+        ? 0.5
+        : Math.min(1, Math.max(0, Number(rawEw)));
+    const correction = Boolean(isCorrection || source === 'chat_correction' || type === 'correction');
+    const highPriority = Boolean(priority === 'high' || correction);
+    const birthFactor = Math.min(1.35, Math.max(0.70, 1.0 + 0.55 * (ew - 0.5) + (highPriority ? 0.25 : 0)));
+    const salienceBoost = Math.min(1, ew + (highPriority ? 0.20 : 0));
+    const scoreFactor = Math.min(SALIENCE_SCORE_MAX, Math.max(SALIENCE_SCORE_FLOOR, SALIENCE_SCORE_FLOOR + 0.14 * salienceBoost));
+    return { ew, highPriority, correction, birthFactor, scoreFactor };
+}
+
+function loadFragmentSalienceMap(db, items) {
+    const out = new Map();
+    if (!isDb(db) || !Array.isArray(items) || !items.length || !tableExists(db, 'memory_fragments')) return out;
+    const ids = [...new Set(
+        items
+            .filter(item => (item?.kind || item?.target_type || item?.source_table) === 'fragment')
+            .map(item => Number(item?.id ?? item?.target_id ?? item?.object_id))
+            .filter(id => Number.isSafeInteger(id) && id > 0)
+    )];
+    if (!ids.length) return out;
+    try {
+        const marks = ids.map(() => '?').join(',');
+        const rows = db.prepare(`
+            SELECT id, emotional_weight, priority, source, type
+            FROM memory_fragments
+            WHERE id IN (${marks})
+        `).all(...ids);
+        for (const r of rows) {
+            out.set(Number(r.id), {
+                emotionalWeight: r.emotional_weight,
+                priority: r.priority || null,
+                source: r.source || null,
+                type: r.type || null,
+            });
+        }
+    } catch (_) {}
+    return out;
+}
+
 function computeBaseLevelActivation({
     accessCount = 0,
     timestamps = [],
     createdAt = null,
     nowMs = Date.now(),
     d = DECAY_EXPONENT,
+    salience = null,
 } = {}) {
     const n = Math.max(0, Math.floor(Number(accessCount) || 0));
     const createdMs = parseTimestampMs(createdAt);
     const birthAgeDays = createdMs
         ? Math.max(MIN_AGE_DAYS, (nowMs - createdMs) / 86400000)
         : 180;
+    const salFactor = salience && typeof salience === 'object' && Number.isFinite(salience.birthFactor)
+        ? salience.birthFactor
+        : computeSalience(salience || {}).birthFactor;
 
     const validTs = (Array.isArray(timestamps) ? timestamps : [])
         .map(parseTimestampMs)
@@ -273,7 +334,7 @@ function computeBaseLevelActivation({
         .slice(0, MAX_RECENT_TIMESTAMPS);
 
     if (n === 0 || validTs.length === 0) {
-        return Math.log(Math.max(1e-6, BIRTH_PRIOR_WEIGHT * Math.pow(birthAgeDays, -d)));
+        return Math.log(Math.max(1e-6, BIRTH_PRIOR_WEIGHT * salFactor * Math.pow(birthAgeDays, -d)));
     }
 
     let recentSum = 0;
@@ -297,7 +358,7 @@ function computeBaseLevelActivation({
             / ((1 - d) * span);
     }
 
-    const birthAnchor = BIRTH_ANCHOR_WEIGHT * Math.pow(Math.max(birthAgeDays, oldestRecordedDays), -d);
+    const birthAnchor = BIRTH_ANCHOR_WEIGHT * salFactor * Math.pow(Math.max(birthAgeDays, oldestRecordedDays), -d);
     return Math.log(Math.max(1e-6, recentSum + Math.max(0, tailSum) + birthAnchor));
 }
 
@@ -348,14 +409,18 @@ function loadActivationMap(db, items) {
     return out;
 }
 
-function scoreActivationForItem(stat, createdAt, { nowMs = Date.now(), gamma = ACTR_GAMMA } = {}) {
+function scoreActivationForItem(stat, createdAt, { nowMs = Date.now(), gamma = ACTR_GAMMA, salience = null } = {}) {
     const accessCount = stat?.accessCount || 0;
     const timestamps = stat?.timestamps || [];
+    const sal = salience && typeof salience === 'object' && Number.isFinite(salience.birthFactor)
+        ? salience
+        : computeSalience(salience || {});
     const baseLevel = computeBaseLevelActivation({
         accessCount,
         timestamps,
         createdAt,
         nowMs,
+        salience: sal,
     });
     const norm = normalizeActivation(baseLevel);
     return {
@@ -363,7 +428,184 @@ function scoreActivationForItem(stat, createdAt, { nowMs = Date.now(), gamma = A
         baseLevel,
         norm,
         multiplier: 1 + gamma * norm,
+        salience: sal,
     };
+}
+
+// =================================================================
+// 2.5 无表内存 4 轮返回抑制（IOR）+ 轻量扇形加权 MMR
+// =================================================================
+
+function recordExposureTurn(db, { chatId = 1, candidates = [], now = Date.now() } = {}) {
+    if (!isDb(db) || !Array.isArray(candidates) || !candidates.length) return;
+    const cid = Number(chatId) || 1;
+    const keys = new Set();
+    for (const item of candidates) {
+        const kind = normalizeKind(item?.kind || item?.type || item?.target_type || item?.source_table);
+        const id = Number(item?.id ?? item?.target_id ?? item?.object_id);
+        if (!kind || !Number.isSafeInteger(id) || id <= 0) continue;
+        keys.add(`${kind}:${id}`);
+        if (kind === 'episode') keys.add(`memory:${id}`);
+        if (kind === 'memory') keys.add(`episode:${id}`);
+    }
+    if (!keys.size) return;
+    let ringByChat = exposureRingCache.get(db);
+    if (!ringByChat) {
+        ringByChat = new Map();
+        exposureRingCache.set(db, ringByChat);
+    }
+    const existing = (ringByChat.get(cid) || []).filter(entry => (now - entry.at) <= EXPOSURE_RING_TTL_MS);
+    existing.unshift({ keys, at: now });
+    ringByChat.set(cid, existing.slice(0, EXPOSURE_RING_TURNS));
+}
+
+function getRecentExposureMap(db, { chatId = 1, turns = EXPOSURE_RING_TURNS, maxAgeMs = EXPOSURE_RING_TTL_MS, now = Date.now() } = {}) {
+    const map = new Map();
+    if (!isDb(db)) return map;
+    const ringByChat = exposureRingCache.get(db);
+    if (!ringByChat) return map;
+    const cid = Number(chatId) || 1;
+    const ring = (ringByChat.get(cid) || []).filter(entry => (now - entry.at) <= maxAgeMs).slice(0, turns);
+    ringByChat.set(cid, ring);
+    ring.forEach((entry, idx) => {
+        const gap = idx + 1;
+        for (const k of entry.keys) {
+            if (!map.has(k)) map.set(k, gap);
+        }
+    });
+    return map;
+}
+
+function iorMultiplier(exposureGap, { exempt = false } = {}) {
+    if (exempt) return 1.0;
+    const gap = Number(exposureGap);
+    if (!Number.isSafeInteger(gap) || gap < 1 || gap > IOR_DECAYS.length) return 1.0;
+    return IOR_DECAYS[gap - 1];
+}
+
+function isIorExemptQuery(query) {
+    const q = String(query || '');
+    return /(?:^|\D)(?:19|20)\d{2}(?:\D|$)|\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?/.test(q)
+        || /(?:多少|多少钱|几号|哪天|几点|地址|电话|评分|几分|哪几[样件个条种]|哪[一二两三四五六七八九十\d]+(?:件|个|样|条|种))/.test(q);
+}
+
+function isMmrExemptQuery(query) {
+    const q = String(query || '');
+    return /(?:^|\D)(?:19|20)\d{2}(?:\D|$)|\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?/.test(q)
+        || /(?:哪两样|哪几[样件个条种]|哪些|分别是什么|哪[一二两三四五六七八九十\d]+(?:件|个|样|条|种))/.test(q)
+        || /饮食偏好|平时.{0,12}(?:喜欢|偏好|不吃|不喝)|(?:喜欢|偏好).{0,12}(?:什么|哪些|哪种|吃)/.test(q);
+}
+
+function extractPrimaryEntitySet(entitiesLike) {
+    const set = new Set();
+    if (!Array.isArray(entitiesLike)) return set;
+    for (const entry of entitiesLike) {
+        if (typeof entry === 'number' || typeof entry === 'string') {
+            const id = Number(entry);
+            if (Number.isSafeInteger(id) && id > 0) set.add(id);
+            continue;
+        }
+        if (entry && entry.role !== 'mention' && entry.role !== 'topic') {
+            const id = Number(entry.entity_id ?? entry.id);
+            if (Number.isSafeInteger(id) && id > 0) set.add(id);
+        }
+    }
+    return set;
+}
+
+function fanWeightedJaccard(tokensA, tokensB, termWeights = null) {
+    if (!tokensA.size || !tokensB.size) return 0;
+    const weightOf = token => {
+        if (!termWeights) return 1.0;
+        if (typeof termWeights.get === 'function') return Number(termWeights.get(token)) || 1.0;
+        return Number(termWeights[token]) || 1.0;
+    };
+    let intersection = 0;
+    let union = 0;
+    const all = new Set([...tokensA, ...tokensB]);
+    for (const t of all) {
+        const w = weightOf(t);
+        union += w;
+        if (tokensA.has(t) && tokensB.has(t)) intersection += w;
+    }
+    return union > 0 ? intersection / union : 0;
+}
+
+function itemSimilarity(metaA, metaB, { termWeights = null } = {}) {
+    const lexSim = fanWeightedJaccard(metaA.tokens, metaB.tokens, termWeights);
+    let entityOverlap = 0;
+    if (metaA.entities.size && metaB.entities.size) {
+        for (const eid of metaA.entities) {
+            if (metaB.entities.has(eid)) {
+                entityOverlap = 1;
+                break;
+            }
+        }
+    }
+    return 0.75 * lexSim + 0.25 * entityOverlap;
+}
+
+function selectWithMmr(candidates, {
+    limit = 8,
+    scoreOf = item => Number(item?.fusion_score ?? item?._rrf ?? item?.score ?? 0),
+    textOf = item => String(item?.text ?? item?.content ?? ''),
+    entitiesOf = item => item?.entity_links || item?.entityIds || [],
+    termWeights = null,
+    lambda = MMR_LAMBDA,
+    exempt = false,
+    canTake = null,
+} = {}) {
+    if (!Array.isArray(candidates) || !candidates.length || limit <= 0) return [];
+    const safeLambda = Math.min(1, Math.max(0.1, Number(lambda) || MMR_LAMBDA));
+    const metas = candidates.map((item, idx) => ({
+        item,
+        idx,
+        score: Math.max(0, Number(scoreOf(item)) || 0),
+        tokens: new Set(extractTerms(stripCandidateMetadata(textOf(item)))),
+        entities: extractPrimaryEntitySet(entitiesOf(item)),
+    }));
+    if (exempt || metas.length <= 2) {
+        const picked = [];
+        for (const m of metas) {
+            if (picked.length >= limit) break;
+            if (canTake && !canTake(m.item, picked)) continue;
+            picked.push(m.item);
+        }
+        return picked;
+    }
+
+    const maxScore = Math.max(1e-6, ...metas.map(m => m.score));
+    const selectedMetas = [];
+    const selectedItems = [];
+    const remaining = [...metas];
+
+    while (selectedItems.length < limit && remaining.length > 0) {
+        let bestPos = -1;
+        let bestMmr = -Infinity;
+        for (let i = 0; i < remaining.length; i++) {
+            const cand = remaining[i];
+            if (canTake && !canTake(cand.item, selectedItems)) continue;
+            const normScore = cand.score / maxScore;
+            let mmrScore = normScore;
+            if (selectedMetas.length > 0) {
+                let maxSim = 0;
+                for (const chosen of selectedMetas) {
+                    const sim = itemSimilarity(cand, chosen, { termWeights });
+                    if (sim > maxSim) maxSim = sim;
+                }
+                mmrScore = safeLambda * normScore - (1 - safeLambda) * maxSim;
+            }
+            if (mmrScore > bestMmr || (mmrScore === bestMmr && bestPos >= 0 && cand.idx < remaining[bestPos].idx)) {
+                bestMmr = mmrScore;
+                bestPos = i;
+            }
+        }
+        if (bestPos < 0) break;
+        const [winner] = remaining.splice(bestPos, 1);
+        selectedMetas.push(winner);
+        selectedItems.push(winner.item);
+    }
+    return selectedItems;
 }
 
 // =================================================================
@@ -742,7 +984,7 @@ function evaluateTurnReply(db, {
     candidates = [],
     replyText = '',
     now = Date.now(),
-    cooldownMs = ACTIVATION_COOLDOWN_MS,
+    cooldownMs = REPLY_COOLDOWN_MS,
     threshold = VECTOR_SIMILARITY_THRESHOLD,
     embedBatchFn = null,
     scheduleAsync = setImmediate,
@@ -815,6 +1057,9 @@ module.exports = {
     VALID_KINDS,
     MAX_RECENT_TIMESTAMPS,
     ACTIVATION_COOLDOWN_MS,
+    REPLY_COOLDOWN_MS,
+    IOR_DECAYS,
+    MMR_LAMBDA,
     RECALL_SESSION_TTL_MS,
     DECAY_EXPONENT,
     MIN_AGE_DAYS,
@@ -834,10 +1079,19 @@ module.exports = {
     computeDocTermStats,
     entityFanWeight,
     loadEntityFanMap,
+    computeSalience,
+    loadFragmentSalienceMap,
     computeBaseLevelActivation,
     normalizeActivation,
     loadActivationMap,
     scoreActivationForItem,
+    recordExposureTurn,
+    getRecentExposureMap,
+    iorMultiplier,
+    isIorExemptQuery,
+    isMmrExemptQuery,
+    itemSimilarity,
+    selectWithMmr,
     recordActivation,
     registerRecallSession,
     consumeRecallSession,

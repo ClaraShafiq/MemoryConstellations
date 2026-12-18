@@ -203,7 +203,7 @@ function isPreciseFactQuery(query) {
     return /(?:多少|多少钱|几号|哪天|几点|地址|电话|评分|几分)/.test(String(query || ''));
 }
 
-function fuse(sqlRows, vectorRows, limit = 8, { query = '', now = Date.now(), db = null, blindBox = true, rng = Math.random } = {}) {
+function fuse(sqlRows, vectorRows, limit = 8, { query = '', now = Date.now(), db = null, blindBox = true, chatId = null, exposureMap = null, rng = Math.random } = {}) {
     const actr = require('./memoryActivation');
     const actrOn = db ? actr.rankingEnabled(db) : false;
     const byKey = new Map();
@@ -219,16 +219,20 @@ function fuse(sqlRows, vectorRows, limit = 8, { query = '', now = Date.now(), db
 
     const safeLimit = Math.max(1, Math.min(Number(limit) || 8, 20));
     const candidates = [...byKey.values()];
+    let fanWeights = null;
 
     if (actrOn) {
         const fanTerms = actr.extractTerms(query);
         const fanStats = fanTerms.length
             ? actr.computeDocTermStats(candidates.map(c => c.text || ''), fanTerms)
             : null;
-        const fanWeights = fanStats
+        fanWeights = fanStats
             ? Object.fromEntries(fanTerms.map(t => [t, actr.termFanWeight(fanStats.frequencies[t] || 0, fanStats.documents)]))
             : null;
         const activationMap = actr.loadActivationMap(db, candidates);
+        const salienceMap = actr.loadFragmentSalienceMap(db, candidates);
+        const effExposureMap = exposureMap || (chatId != null ? actr.getRecentExposureMap(db, { chatId, now }) : null);
+        const iorExempt = actr.isIorExemptQuery(query);
         const historical = hasExplicitDate(query);
 
         for (const item of candidates) {
@@ -241,14 +245,23 @@ function fuse(sqlRows, vectorRows, limit = 8, { query = '', now = Date.now(), db
                 }
             }
             const stat = item._actrStat || activationMap.get(`${item.target_type}:${item.target_id}`) || null;
+            const fragSal = item.target_type === 'fragment' ? salienceMap.get(Number(item.target_id)) : null;
+            const salience = actr.computeSalience({
+                emotionalWeight: fragSal?.emotionalWeight ?? item.emotional_weight,
+                priority: fragSal?.priority ?? item.priority,
+                source: fragSal?.source ?? item.source,
+                type: fragSal?.type ?? item.type,
+            });
             const createdAt = materialTime(item) || item.updated_at;
-            const actrInfo = actr.scoreActivationForItem(stat, createdAt, { nowMs: now });
+            const actrInfo = actr.scoreActivationForItem(stat, createdAt, { nowMs: now, salience });
             const mult = historical
                 ? (actrInfo.accessCount > 0 ? 1 + 0.25 * actrInfo.norm : 1)
                 : actrInfo.multiplier;
+            const gap = effExposureMap?.get?.(`${item.target_type}:${Number(item.target_id)}`) || null;
+            const iorMult = actr.iorMultiplier(gap, { exempt: iorExempt });
             item._baseRelevance = baseRrf + fanBoost;
             item._accessCount = actrInfo.accessCount;
-            item.fusion_score = item._baseRelevance * mult;
+            item.fusion_score = item._baseRelevance * mult * salience.scoreFactor * iorMult;
         }
     } else if (!hasExplicitDate(query)) {
         const halfLife = 90 * 24 * 60 * 60 * 1000;
@@ -261,12 +274,15 @@ function fuse(sqlRows, vectorRows, limit = 8, { query = '', now = Date.now(), db
     candidates.sort((a, b) => b.fusion_score - a.fusion_score
         || Number(b.updated_at) - Number(a.updated_at) || a.projection_key.localeCompare(b.projection_key));
 
+    const mmrExempt = !actrOn || actr.isMmrExemptQuery(query);
     const allowBlindBox = actrOn && blindBox && !hasExplicitDate(query) && !isPreciseFactQuery(query) && safeLimit >= 3 && candidates.length > safeLimit;
     if (!allowBlindBox) {
-        return candidates.slice(0, safeLimit);
+        return actrOn
+            ? actr.selectWithMmr(candidates, { limit: safeLimit, termWeights: fanWeights, exempt: mmrExempt })
+            : candidates.slice(0, safeLimit);
     }
 
-    const mainPool = candidates.slice(0, safeLimit - 1);
+    const mainPool = actr.selectWithMmr(candidates, { limit: safeLimit - 1, termWeights: fanWeights, exempt: mmrExempt });
     const mainKeys = new Set(mainPool.map(item => item.projection_key));
     const islands = candidates
         .filter(item => !mainKeys.has(item.projection_key)
@@ -279,7 +295,7 @@ function fuse(sqlRows, vectorRows, limit = 8, { query = '', now = Date.now(), db
         }))
         .sort((a, b) => b.islandScore - a.islandScore);
 
-    if (!islands.length) return candidates.slice(0, safeLimit);
+    if (!islands.length) return actr.selectWithMmr(candidates, { limit: safeLimit, termWeights: fanWeights, exempt: mmrExempt });
     return [...mainPool, { ...islands[0].item, _isBlindBox: true }];
 }
 

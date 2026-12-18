@@ -486,6 +486,15 @@ async function searchHybrid(userMessage, limit = 6, options = {}) {
         id: item.id,
       })))
     : null;
+  const salienceMap = useActr
+    ? actr.loadFragmentSalienceMap(getDb(), ranked.map(item => ({
+        kind: item.source_table === 'memory' ? 'memory' : 'fragment',
+        id: item.id,
+      })))
+    : null;
+  const effExposureMap = useActr
+    ? (options?.exposureMap || (options?.chatId != null ? actr.getRecentExposureMap(getDb(), { chatId: options.chatId }) : null))
+    : null;
   const decayed = ranked.map(item => {
     const dateForDecay = item._created_at || item.date_label;
     const days = daysAgo(dateForDecay);
@@ -510,11 +519,23 @@ async function searchHybrid(userMessage, limit = 6, options = {}) {
         fanScale = 1 + Math.min(1.5, fanSum * 0.12);
       }
       baseRelevance = item._rrf * fanScale;
-      const stat = actrMap?.get(`${item.source_table === 'memory' ? 'memory' : 'fragment'}:${item.id}`) || null;
-      const actrInfo = actr.scoreActivationForItem(stat, dateForDecay);
+      const statKey = `${item.source_table === 'memory' ? 'memory' : 'fragment'}:${item.id}`;
+      const stat = actrMap?.get(statKey) || null;
+      const fragSal = item.source_table !== 'memory' ? salienceMap?.get(Number(item.id)) : null;
+      const salience = actr.computeSalience({
+        emotionalWeight: fragSal?.emotionalWeight ?? item.emotional_weight,
+        priority: fragSal?.priority ?? item.priority,
+        source: fragSal?.source ?? item.source,
+        type: fragSal?.type ?? item.type,
+      });
+      const actrInfo = actr.scoreActivationForItem(stat, dateForDecay, { salience });
       accessCount = actrInfo.accessCount;
       const emotionFloor = 0.65 + ew * 0.35;
-      combinedScore = baseRelevance * emotionFloor * actrInfo.multiplier * wmBoost;
+      const exposureGap = effExposureMap?.get?.(statKey)
+        ?? (item.source_table === 'memory' ? effExposureMap?.get?.(`episode:${item.id}`) : null)
+        ?? null;
+      const iorMult = actr.iorMultiplier(exposureGap, { exempt: intent === 'fact' });
+      combinedScore = baseRelevance * emotionFloor * actrInfo.multiplier * wmBoost * salience.scoreFactor * iorMult;
     } else {
       novelty = noveltyPenalty(item._read_count || 0);
       // 时效加权：语义相近时，新记忆优先。≤1天的×1.3，≤3天×1.15，≤7天×1.05，之后无加成
@@ -526,11 +547,22 @@ async function searchHybrid(userMessage, limit = 6, options = {}) {
   .filter(item => item._rrf >= MIN_COMBINED_SCORE)
   .sort((a, b) => b._rrf - a._rrf);
 
-  // 双轨混排：ACT-R 开启且非常规精确事实时，固定留 1 席给低激活（access_count<=1）且满足相关性门槛的孤岛记忆
+  // 双轨混排：ACT-R 开启且非常规精确事实时，固定留 1 席给低激活（access_count<=1）且满足相关性门槛的孤岛记忆，主通道启用轻量 MMR
   let finalResults;
+  const mmrExempt = !useActr || intent === 'fact' || actr.isMmrExemptQuery(userMessage);
+  const pickLegacy = (pool, cap) => (useActr
+    ? actr.selectWithMmr(pool, {
+        limit: cap,
+        scoreOf: r => Number(r._rrf || 0),
+        textOf: r => String(r.content || r.title || ''),
+        entitiesOf: r => (r.entity_id ? [r.entity_id] : []),
+        termWeights: fanWeights,
+        exempt: mmrExempt,
+      })
+    : pool.slice(0, cap));
   const allowBlindBox = useActr && options?.blindBox !== false && intent !== 'fact' && limit >= 3;
   if (allowBlindBox && decayed.length > limit) {
-    const mainPool = decayed.slice(0, limit - 1);
+    const mainPool = pickLegacy(decayed, limit - 1);
     const mainKeys = new Set(mainPool.map(r => `${r.source_table}-${r.id}`));
     const rng = typeof options?.rng === 'function' ? options.rng : Math.random;
     const islands = decayed
@@ -540,9 +572,9 @@ async function searchHybrid(userMessage, limit = 6, options = {}) {
         islandScore: (r._baseRrf || r._rrf) * (1 + (Number(rng()) || 0) * actr.ISLAND_NOISE_SIGMA),
       }))
       .sort((a, b) => b.islandScore - a.islandScore);
-    finalResults = islands.length ? [...mainPool, { ...islands[0].row, _isBlindBox: true }] : decayed.slice(0, limit);
+    finalResults = islands.length ? [...mainPool, { ...islands[0].row, _isBlindBox: true }] : pickLegacy(decayed, limit);
   } else {
-    finalResults = decayed.slice(0, limit);
+    finalResults = pickLegacy(decayed, limit);
   }
 
   // 随机浮现（仅在 ACT-R 未开启时保留旧无语境随机抽卡；ACT-R 开启后必须满足语境相关度门槛）

@@ -53,6 +53,7 @@ router.post('/recall', async (req, res) => {
             return res.status(503).json({ success: false, error: 'verified_memory_temporarily_unavailable',
                 message: '现代记忆发布物未通过门禁；请检查 /api/health 或显式回滚。' });
         }
+        const exposureMap = activation.rankingEnabled(db) ? activation.getRecentExposureMap(db, { chatId }) : null;
         if (mode === 'verified') {
             const gate = require('../services/memoryForegroundGate');
             const lease = gate.acquire(db, { owner: 'verified-recall', ttlMs: 30000 });
@@ -61,13 +62,14 @@ router.post('/recall', async (req, res) => {
                 const timeoutMs = vectorTimeoutMs();
                 const sqlRows = verifiedSearch.search(db, q, candidates);
                 const vectorRows = await within(verifiedVectors.query(db, q, candidates).catch(() => []), timeoutMs);
-                const rows = verifiedSearch.fuse(sqlRows, vectorRows, n, { query: q, db, blindBox: true });
+                const rows = verifiedSearch.fuse(sqlRows, vectorRows, n, { query: q, db, blindBox: true, chatId, exposureMap });
                 const packet = chatPacket.build(rows);
                 const cont = continuity.recallContext(db, q, { tokenBudget: 520 });
                 const baseFormatted = chatPacket.format(packet);
                 const formatted = cont.text ? `${baseFormatted}\n\n${cont.text}`.trim() : baseFormatted;
                 const autoRecallCandidates = packet.units.map(u => ({ kind: u.type, id: u.id, text: u.text }));
                 activation.registerRecallSession(db, { chatId, candidates: autoRecallCandidates });
+                activation.recordExposureTurn(db, { chatId, candidates: autoRecallCandidates });
                 return res.json({ success: true, query: q, count: packet.units.length,
                     formatted, packet, continuity: cont, auto_recall_candidates: autoRecallCandidates,
                     retrieval: { strategy: 'reciprocal_rank_fusion', vector_timeout_ms: timeoutMs } });
@@ -75,7 +77,7 @@ router.post('/recall', async (req, res) => {
                 gate.release(db, lease.token);
             }
         }
-        const memories = await searchHybrid(q, n);
+        const memories = await searchHybrid(q, n, { chatId, exposureMap });
         const cont = continuity.recallContext(db, q, { tokenBudget: 520 });
 
         let formatted = memories.length > 0
@@ -89,6 +91,7 @@ router.post('/recall', async (req, res) => {
             text: String(m.content || ''),
         })).filter(c => c.id > 0 && c.text);
         activation.registerRecallSession(db, { chatId, candidates: autoRecallCandidates });
+        activation.recordExposureTurn(db, { chatId, candidates: autoRecallCandidates });
 
         res.json({
             success: true,

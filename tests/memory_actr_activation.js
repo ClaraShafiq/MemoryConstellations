@@ -318,6 +318,100 @@ async function main() {
     assert.equal(ingestRes.statusCode, 200);
     assert.equal(db.prepare("SELECT access_count FROM memory_activation_stats WHERE kind='fragment' AND object_id=?").get(msgFragId).access_count, 1);
 
+    // 7. Phase 2 enhancements: in-memory 4-turn IOR ring, Fan-weighted MMR, Salience prior, tiered cooldown (30m vs 6h)
+    assert.deepEqual([...actr.IOR_DECAYS], [0.60, 0.75, 0.85, 0.92]);
+    assert.equal(actr.iorMultiplier(1), 0.60);
+    assert.equal(actr.iorMultiplier(2), 0.75);
+    assert.equal(actr.iorMultiplier(3), 0.85);
+    assert.equal(actr.iorMultiplier(4), 0.92);
+    assert.equal(actr.iorMultiplier(1, { exempt: true }), 1.0);
+
+    // Push 4 exposure turns into in-memory ring for chatId=303 (oldest gap=4 -> newest gap=1)
+    [304, 303, 302, 301].forEach((fid, idx) => {
+        actr.recordExposureTurn(db, {
+            chatId: 303,
+            candidates: [{ kind: 'fragment', id: fid, text: `item ${fid}` }],
+            now: baseNow + idx * 1000,
+        });
+    });
+    const expMap = actr.getRecentExposureMap(db, { chatId: 303, now: baseNow + 5000 });
+    assert.equal(expMap.get('fragment:301'), 1);
+    assert.equal(expMap.get('fragment:302'), 2);
+    assert.equal(expMap.get('fragment:303'), 3);
+    assert.equal(expMap.get('fragment:304'), 4);
+
+    // Unexposed equal candidate #305 must outrank gap=1 exposed candidate #301 under regular query
+    const iorLex = [
+        { projection_key: 'fragment:301', target_type: 'fragment', target_id: 301, text: 'Evening terrace mulled wine with roasted chestnuts.', created_at: oldCreatedIso, updated_at: baseNow - 240 * DAY_MS, revision: 1, input_hash: 'i301' },
+        { projection_key: 'fragment:305', target_type: 'fragment', target_id: 305, text: 'Fresh terrace mulled wine recipe with roasted chestnuts.', created_at: oldCreatedIso, updated_at: baseNow - 240 * DAY_MS, revision: 1, input_hash: 'i305' },
+    ];
+    const iorSem = [
+        { projection_key: 'fragment:301', target_type: 'fragment', target_id: 301, text: iorLex[0].text, created_at: oldCreatedIso, updated_at: baseNow - 240 * DAY_MS, revision: 1, input_hash: 'i301', similarity: 0.80 },
+        { projection_key: 'fragment:305', target_type: 'fragment', target_id: 305, text: iorLex[1].text, created_at: oldCreatedIso, updated_at: baseNow - 240 * DAY_MS, revision: 1, input_hash: 'i305', similarity: 0.80 },
+    ];
+    const iorRanked = verifiedSearch.fuse(iorLex, iorSem, 2, { query: 'roasted chestnuts mulled wine', db, now: baseNow + 5000, chatId: 303, blindBox: false });
+    assert.equal(iorRanked[0].target_id, 305, 'gap=1 exposed fragment #301 should yield #1 slot to fresh #305');
+
+    // Exact date/fact query must exempt IOR
+    const iorDateExempt = verifiedSearch.fuse(iorLex, iorSem, 2, { query: '2025年12月 roasted chestnuts花了多少钱', db, now: baseNow + 5000, chatId: 303, blindBox: false });
+    assert.equal(iorDateExempt[0].target_id, 301, 'Precise/date query must exempt IOR discount');
+
+    // Fan-weighted MMR deduplicates near-identical camera hits in favor of diverse darkroom angle
+    const mmrLex = [
+        { projection_key: 'fragment:401', target_type: 'fragment', target_id: 401, text: 'Fujifilm X100V camera lens hood adapter ring Kyoto trip.', created_at: oldCreatedIso, updated_at: baseNow - 10 * DAY_MS, revision: 1, input_hash: 'm401' },
+        { projection_key: 'fragment:402', target_type: 'fragment', target_id: 402, text: 'Comparing Fujifilm X100V camera lens hood weight and adapter ring.', created_at: oldCreatedIso, updated_at: baseNow - 11 * DAY_MS, revision: 1, input_hash: 'm402' },
+        { projection_key: 'fragment:403', target_type: 'fragment', target_id: 403, text: 'Reading Fujifilm X100V camera lens hood adapter ring review.', created_at: oldCreatedIso, updated_at: baseNow - 12 * DAY_MS, revision: 1, input_hash: 'm403' },
+        { projection_key: 'fragment:404', target_type: 'fragment', target_id: 404, text: 'Developing analog film inside cozy Kyoto darkroom studio.', created_at: oldCreatedIso, updated_at: baseNow - 15 * DAY_MS, revision: 1, input_hash: 'm404' },
+    ];
+    const mmrSem = mmrLex.map((r, i) => ({ ...r, similarity: [0.90, 0.86, 0.84, 0.82][i] }));
+    const mmrOut = verifiedSearch.fuse(mmrLex, mmrSem, 2, { query: 'Kyoto camera or analog darkroom', db, now: baseNow, blindBox: false });
+    assert.deepEqual(mmrOut.map(r => r.target_id), [401, 404], 'MMR must promote diverse angle #404 over near-duplicate camera hits #402/#403');
+
+    const mmrEnumOut = verifiedSearch.fuse(mmrLex, mmrSem, 2, { query: '哪几样 Kyoto camera items', db, now: baseNow, blindBox: false });
+    assert.deepEqual(mmrEnumOut.map(r => r.target_id), [401, 402], 'Enumeration query must exempt MMR');
+
+    // Salience birth prior + correction recognition
+    const lowSal = actr.computeSalience({ emotionalWeight: 0.1 });
+    const neutralSal = actr.computeSalience({ emotionalWeight: 0.5 });
+    const corrSal = actr.computeSalience({ emotionalWeight: 0.7, source: 'chat_correction', type: 'correction' });
+    assert.equal(neutralSal.birthFactor, 1.0);
+    assert.ok(corrSal.correction && corrSal.highPriority && corrSal.birthFactor > lowSal.birthFactor);
+
+    const corrFrag = db.prepare(`
+        INSERT INTO memory_fragments(content, type, entity, source_date, emotional_weight, priority, source, read_count, status)
+        VALUES('River takes Americano without syrup.', 'correction', 'Cedar Workshop', '2026-06-18', 0.7, 'high', 'chat_correction', 0, 'active')
+    `).run();
+    const corrFid = Number(corrFrag.lastInsertRowid);
+    const loadedSal = actr.loadFragmentSalienceMap(db, [{ kind: 'fragment', id: corrFid }]);
+    assert.equal(loadedSal.get(corrFid).source, 'chat_correction');
+    assert.equal(loadedSal.get(corrFid).priority, 'high');
+
+    // Tiered cooldown: Point B (6h) vs Point A (30m)
+    const coolCand = [{ kind: 'fragment', id: 9101, text: 'Pour-over kettle goose-neck recipe card.' }];
+    const e1 = await actr.evaluateTurnReply(db, {
+        candidates: coolCand,
+        replyText: 'That goose-neck kettle recipe worked smoothly.',
+        now: baseNow,
+        scheduleAsync: fn => fn(),
+    });
+    assert.equal(e1.fingerprintHits, 1);
+    await actr.evaluateTurnReply(db, {
+        candidates: coolCand,
+        replyText: 'Mentioning the goose-neck kettle recipe again an hour later.',
+        now: baseNow + 60 * 60 * 1000,
+        scheduleAsync: fn => fn(),
+    });
+    assert.equal(db.prepare("SELECT access_count FROM memory_activation_stats WHERE kind='fragment' AND object_id=9101").get().access_count, 1,
+        'Point B 6-hour cooldown must hold after 1 hour');
+
+    const pointA = actr.recordActivation(db, [{ kind: 'fragment', id: 9101 }], {
+        source: 'tool_recall',
+        now: baseNow + 40 * 60 * 1000,
+        cooldownMs: actr.ACTIVATION_COOLDOWN_MS,
+    });
+    assert.equal(pointA.recorded, 1, 'Point A (30m) must not be blocked by Point B 6h window');
+    assert.equal(db.prepare("SELECT access_count FROM memory_activation_stats WHERE kind='fragment' AND object_id=9101").get().access_count, 2);
+
     console.log(JSON.stringify({
         ok: true,
         schema: 129,
@@ -328,6 +422,10 @@ async function main() {
         point_a_cooldown: true,
         point_b_fingerprint_and_vector_split: true,
         blind_box_dual_track: true,
+        ior_memory_ring: true,
+        mmr_diversity: true,
+        salience_prior: true,
+        tiered_cooldown_30m_6h: true,
     }));
 }
 
