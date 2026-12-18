@@ -6,7 +6,7 @@ const CONFIG = {
     SESSION_MAX_AGE: 24 * 60 * 60 * 1000,
     JSON_LIMIT: '20mb',
     DEFAULT_MAX_TOKENS: 4000,
-    HISTORY_TOKEN_LIMIT: 8000,
+    HISTORY_TOKEN_LIMIT: 12000,
 };
 
 module.exports = { CONFIG };
