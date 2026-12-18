@@ -113,6 +113,23 @@ function ingestMessages(req, res) {
     });
     tx(msgs);
 
+    // 记账点 B：当写入 assistant 回复时，自动消费最近一次同频道 /api/recall 会话做稀有词指纹 + 异步分段向量核验
+    try {
+        const activation = require('../services/memoryActivation');
+        const aiTexts = msgs.filter(m => m.sender === 'ai').map(m => m.content).filter(Boolean);
+        if (aiTexts.length && activation.accountingEnabled(db)) {
+            const candidates = activation.consumeRecallSession(db, { chatId });
+            if (candidates.length) {
+                activation.evaluateTurnReply(db, {
+                    candidates,
+                    replyText: aiTexts.join('\n\n'),
+                });
+            }
+        }
+    } catch (e) {
+        console.warn('[ingest] 回复激活核验跳过:', e.message);
+    }
+
     return res.json({ success: true, count: msgs.length, chat_id: chatId });
 }
 

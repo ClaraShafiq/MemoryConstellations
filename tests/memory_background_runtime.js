@@ -110,7 +110,7 @@ async function main() {
         process.env.SESSION_SECRET = 'test-session-secret';
         process.env.LOGIN_PASSWORD = 'test-login-password';
         const doc = require('../scripts/doctor').inspect({ dbPath: process.env.DB_PATH });
-        assert.equal(doc.schema_version, 128);
+        assert.equal(doc.schema_version, 129);
         assert.equal(doc.default_llm.model, 'gpt-test');
         assert.equal(doc.maintenance_backend, 'default_llm_http');
         assert.equal(JSON.stringify(doc).includes('test-api-key'), false);

@@ -9,7 +9,7 @@ async function main() {
     const db = initDatabase();
     const scribe = require('../services/memoryScribe');
 
-    assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 128);
+    assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 129);
     assert.equal(scribe.CONTRACT, 'complete-semantic-unit-v4');
     db.prepare("INSERT OR IGNORE INTO chats(id,name) VALUES(1,'Fictional Harbor Workshop')").run();
 

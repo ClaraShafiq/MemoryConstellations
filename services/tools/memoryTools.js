@@ -326,7 +326,7 @@ ${USER.name} 想看当时的原话、或要你复述细节 → include_source=tr
       }
     } else {
       // 纯关键词搜索：走混合检索
-      memories = await searchHybrid(args.query, 8);
+      memories = await searchHybrid(args.query, 8, { blindBox: false });
 
       // 补查最近 7 天原始消息（fragments 可能尚未覆盖的近期对话）
       if (context && context.chatId != null) {
@@ -372,6 +372,10 @@ ${USER.name} 想看当时的原话、或要你复述细节 → include_source=tr
       }
 
       if (memories.length > 0) {
+        require('../memoryActivation').recordActivation(db, memories.map(m => ({
+          kind: m.source_table === 'memory' ? 'memory' : 'fragment',
+          id: m.id,
+        })), { source: 'tool_recall' });
         if (rawMessages.length > 0) formatted += '\n—— 记忆碎片 ——\n';
         formatted += formatHybridContext(memories);
       }
@@ -555,6 +559,10 @@ const browseMemories = {
         }
 
         if (fragments.length > 0) {
+          require('../memoryActivation').recordActivation(db, [
+            { kind: 'profile', id: entityProfile.id },
+            ...fragments.map(f => ({ kind: 'fragment', id: f.id })),
+          ], { source: 'tool_recall' });
           output += `\n—— 相关记忆 (${fragments.length}条) ——\n`;
           for (const f of fragments) {
             const preview = (f.content || '').slice(0, 100);
@@ -581,8 +589,15 @@ const browseMemories = {
       if (!entityProfile) {
         return { success: true, formatted: `「${path}」这个记忆分区还不存在。` };
       }
-      const hybridResults = await searchHybrid(query, limit * 2);
-      const formatted = formatHybridContext(hybridResults.slice(0, limit));
+      const hybridResults = await searchHybrid(query, limit * 2, { blindBox: false });
+      const pageSlice = hybridResults.slice(0, limit);
+      const formatted = formatHybridContext(pageSlice);
+      if (formatted) {
+        require('../memoryActivation').recordActivation(db, [
+          { kind: 'profile', id: entityProfile.id },
+          ...pageSlice.map(r => ({ kind: r.source_table === 'memory' ? 'memory' : 'fragment', id: r.id })),
+        ], { source: 'tool_recall' });
+      }
       if (!formatted) {
         captureMemoryGap(context.chatId, context.lastUserMessage, 'browse_memories',
           { formatted: `在「${entityProfile.name}」中没有找到与「${query}」相关的记忆。` });

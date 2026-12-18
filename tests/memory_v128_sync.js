@@ -28,7 +28,7 @@ async function main() {
     const collectionTools = require('../services/tools/collectionTools');
     const { USER } = require('../services/memoryConfig');
 
-    assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 128);
+    assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 129);
 
     // 1. Default executor blank / pluggable
     assert.equal(runner.configuredBackend({}), null);

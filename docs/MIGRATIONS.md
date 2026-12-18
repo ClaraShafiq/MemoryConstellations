@@ -1,6 +1,6 @@
 # 数据库迁移约定
 
-迁移集中在 `database.js`，由 `schema_version` 顺序记录。公共仓库当前最新版本为 v128。
+迁移集中在 `database.js`，由 `schema_version` 顺序记录。公共仓库当前最新版本为 v129。
 
 ## 规则
 
@@ -12,7 +12,7 @@
 - 迁移只创建协议、索引和安全默认值，不携带聊天、Profile、模型请求或生产状态。
 - schema 完成不代表 maintenance 或 verified 自动启用。
 
-## v104–v126
+## v104–v129
 
 | 版本 | 内容 |
 |---|---|
@@ -40,6 +40,7 @@
 | v126 | 新增 Active Possessions、排他 active slot 索引和持有物检索类型；为现有合格 Fragment 排入低优先级同步任务 |
 | v127 | Episode 事件聚合表（`memory_event_threads`）与故事线整理表（`memory_story_threads`、`memory_story_members`） |
 | v128 | 连续性收藏表（`memory_collections`、`memory_collection_items`、`memory_collection_memberships`、`memory_collection_state_events`）、工作事项表（`memory_working_items`）及收藏向量投影（`memory_collection_vectors`） |
+| v129 | ACT-R 记忆激活统计表（`memory_activation_stats`）与检索排序/记账开关 `memory_actr_mode`（`off/shadow/on`） |
 
 v125 保留旧 Claim ID 作为 `memory_fragment_evidence_refs.evidence_id`，因此既有 Episode/Profile 的
 `claim_ids`、input hash 与发布历史无需重写。新碎片使用 `1000000000 + fragment_id` 作为兼容证据 ID；
@@ -56,4 +57,4 @@ SANCTUARY_ENCRYPTION_KEY=$(openssl rand -hex 32) \
 npm run test:memory-extensions
 ```
 
-测试应打印 `schema: 128`。记忆测试会在未提供 `DB_PATH` 时自动创建隔离临时库；显式提供路径时仍不得指向个人或生产数据库。`test:memory-v126-upgrade` 会构造带旧 Claim、Episode/Profile 发布和固定 input hash 的 v124 库，连续验证 v125 原地拔表与 v126–v128 连续升级，确保旧证据 ID、逐字来源和发布历史保持不变。完整测试矩阵见 [TESTING.md](TESTING.md)。
+测试应打印 `schema: 129`。记忆测试会在未提供 `DB_PATH` 时自动创建隔离临时库；显式提供路径时仍不得指向个人或生产数据库。`test:memory-v126-upgrade` 会构造带旧 Claim、Episode/Profile 发布和固定 input hash 的 v124 库，连续验证 v125 原地拔表与 v126–v129 连续升级，确保旧证据 ID、逐字来源和发布历史保持不变。完整测试矩阵见 [TESTING.md](TESTING.md)。

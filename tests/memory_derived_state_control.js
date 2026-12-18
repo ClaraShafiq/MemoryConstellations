@@ -14,7 +14,7 @@ async function main() {
     const legacyFts = require('../services/memoryLegacyFts');
     const health = require('../services/memoryDerivedStateHealth');
 
-    assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 128);
+    assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 129);
 
     const fragmentId = Number(db.prepare(`INSERT INTO memory_fragments(
         type,entity,content,status,source_msg_ids,observation_state)

@@ -7,7 +7,8 @@ function build(results, { maxChars = 6000 } = {}) {
         const text = String(row.text || '').trim();
         if (!text || used + text.length > maxChars) continue;
         units.push({ type: row.target_type, id: row.target_id, field: row.field || null,
-            text, revision: row.revision, input_hash: row.input_hash });
+            text, revision: row.revision, input_hash: row.input_hash,
+            ...(row._isBlindBox ? { blind_box: true } : {}) });
         used += text.length;
     }
     return { schema: 'memory-chat-packet/v1', units, char_count: used };

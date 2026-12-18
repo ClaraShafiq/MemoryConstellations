@@ -1386,6 +1386,9 @@ function initDatabase() {
         require('./services/memoryContinuity').migrate(db);
         require('./services/memoryCollectionIndex').migrate(db);
     }, { critical: true });
+    runFunctionMigration(129, 'act-r memory activation stats and ranking mode', db => {
+        require('./services/memoryActivation').migrate(db);
+    }, { critical: true });
 
     // 种子数据：初始本体论类别（仅当表为空时插入）
     try {

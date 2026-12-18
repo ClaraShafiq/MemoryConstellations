@@ -272,8 +272,9 @@ function formatForContext(fragments) {
   if (!fragments || fragments.length === 0) return null;
 
   const db = getDb();
-  const incRead = db.prepare("UPDATE memory_fragments SET read_count = COALESCE(read_count, 0) + 1, last_accessed_at = datetime('now') WHERE id = ?");
-  const touchMemory = db.prepare("UPDATE memories SET last_accessed_at = datetime('now') WHERE id = ?");
+  const actrAccounting = require('./memoryActivation').accountingEnabled(db);
+  const incRead = !actrAccounting ? db.prepare("UPDATE memory_fragments SET read_count = COALESCE(read_count, 0) + 1, last_accessed_at = datetime('now') WHERE id = ?") : null;
+  const touchMemory = !actrAccounting ? db.prepare("UPDATE memories SET last_accessed_at = datetime('now') WHERE id = ?") : null;
 
   const lines = fragments.map(f => {
     const date = f.date_label ? `(${f.date_label})` : '';
@@ -281,9 +282,9 @@ function formatForContext(fragments) {
     console.log(`Librarian命中: [#${f.id}/${f.source_table}] ${preview}...`);
 
     if (f.source_table === 'fragment') {
-      try { incRead.run(f.id); } catch (e) { console.error(`Librarian: read_count更新失败 #${f.id}:`, e.message); }
+      if (incRead) { try { incRead.run(f.id); } catch (e) { console.error(`Librarian: read_count更新失败 #${f.id}:`, e.message); } }
     } else if (f.source_table === 'memory') {
-      try { touchMemory.run(f.id); } catch (e) { console.error(`Librarian: last_accessed更新失败 #${f.id}:`, e.message); }
+      if (touchMemory) { try { touchMemory.run(f.id); } catch (e) { console.error(`Librarian: last_accessed更新失败 #${f.id}:`, e.message); } }
       try { f.content = encryption.decrypt(f.content); } catch (_) {}
     }
 
@@ -297,7 +298,7 @@ function formatForContext(fragments) {
 // 混合检索：FTS5（关键词）+ 向量（语义），RRF 融合
 // =================================================================
 
-async function searchHybrid(userMessage, limit = 6) {
+async function searchHybrid(userMessage, limit = 6, options = {}) {
   if (!userMessage || userMessage.trim().length === 0) return [];
 
   // 话题工作记忆 Boost
@@ -363,12 +364,19 @@ async function searchHybrid(userMessage, limit = 6) {
     }
   });
 
-  // 添加实体聚合排名（固定中位 RRF，约等于 FTS5 rank 3-5）
+  // 添加实体聚合排名（固定中位 RRF，约等于 FTS5 rank 3-5；启用 ACT-R 时叠加实体扇形惩罚）
   // 实体时间线是"关于这个人的所有碎片"，不是语义匹配——给中等权重，不冲淡主检索
   const ENTITY_RRF_RANK = 4;  // 虚拟排名，rrf = 1/(60+4+1) ≈ 0.015
+  const hybridDb = getDb();
+  const actr = require('./memoryActivation');
+  const useActr = actr.rankingEnabled(hybridDb);
+  const entityFans = useActr && entityIds.length ? actr.loadEntityFanMap(hybridDb, entityIds) : null;
   entityResults.forEach((item, i) => {
     const key = `${item.source_table}-${item.id}`;
-    const rrf = 1 / (kRRF + ENTITY_RRF_RANK + i);
+    const fanScale = useActr && entityFans && item.entity_id != null
+      ? (0.5 + actr.entityFanWeight(entityFans.get(Number(item.entity_id)) || 0))
+      : 1.0;
+    const rrf = (1 / (kRRF + ENTITY_RRF_RANK + i)) * fanScale;
     rrfScores.set(key, (rrfScores.get(key) || 0) + rrf);
     if (!itemMap.has(key)) {
       itemMap.set(key, {
@@ -464,7 +472,20 @@ async function searchHybrid(userMessage, limit = 6) {
       return { ...item, _rrf: rrf, _confidence: confidence, _source: source };
     });
 
-  // 时间衰减（分段：前3天新鲜度主导，3天后情绪主导）+ 重要性 + 新颖度
+  // 时间衰减 / ACT-R 基础激活度 + 词项扇形加权 + 重要性
+  const fanTerms = useActr ? actr.extractTerms(userMessage) : [];
+  const fanStats = useActr && fanTerms.length
+    ? actr.computeDocTermStats([...itemMap.values()].map(i => i.content || ''), fanTerms)
+    : null;
+  const fanWeights = fanStats
+    ? Object.fromEntries(fanTerms.map(t => [t, actr.termFanWeight(fanStats.frequencies[t] || 0, fanStats.documents)]))
+    : null;
+  const actrMap = useActr
+    ? actr.loadActivationMap(hybridDb, ranked.map(item => ({
+        kind: item.source_table === 'memory' ? 'memory' : 'fragment',
+        id: item.id,
+      })))
+    : null;
   const decayed = ranked.map(item => {
     const dateForDecay = item._created_at || item.date_label;
     const days = daysAgo(dateForDecay);
@@ -472,22 +493,60 @@ async function searchHybrid(userMessage, limit = 6) {
     const actualDays = intent === 'long_term' ? days * 0.4 : days;  // long_term 意图下时间走得慢
     const decay = segmentedDecay(actualDays, ew);
     const importance = 0.4 + ew * 0.6;
-    const novelty = noveltyPenalty(item._read_count || 0);
     const wmBoost = boostMap.get(`${item.source_table}-${item.id}`) || 1.0;
-    // 时效加权：语义相近时，新记忆优先。≤1天的×1.3，≤3天×1.15，≤7天×1.05，之后无加成
-    const recencyBoost = days <= 1 ? 1.3 : days <= 3 ? 1.15 : days <= 7 ? 1.05 : 1.0;
-    const combinedScore = item._rrf * decay * importance * novelty * wmBoost * recencyBoost;
-    return { ...item, _rrf: combinedScore, _decay: decay, _importance: importance, _novelty: novelty, _daysAgo: Math.round(days), _wmBoost: wmBoost, _recencyBoost: recencyBoost };
+    let combinedScore;
+    let novelty = 1.0;
+    let recencyBoost = 1.0;
+    let accessCount = 0;
+    let baseRelevance = item._rrf;
+    if (useActr) {
+      let fanScale = 1.0;
+      if (fanWeights && item.content) {
+        const lower = String(item.content).toLocaleLowerCase();
+        let fanSum = 0;
+        for (const t of fanTerms) {
+          if (lower.includes(t)) fanSum += fanWeights[t] || 0;
+        }
+        fanScale = 1 + Math.min(1.5, fanSum * 0.12);
+      }
+      baseRelevance = item._rrf * fanScale;
+      const stat = actrMap?.get(`${item.source_table === 'memory' ? 'memory' : 'fragment'}:${item.id}`) || null;
+      const actrInfo = actr.scoreActivationForItem(stat, dateForDecay);
+      accessCount = actrInfo.accessCount;
+      const emotionFloor = 0.65 + ew * 0.35;
+      combinedScore = baseRelevance * emotionFloor * actrInfo.multiplier * wmBoost;
+    } else {
+      novelty = noveltyPenalty(item._read_count || 0);
+      // 时效加权：语义相近时，新记忆优先。≤1天的×1.3，≤3天×1.15，≤7天×1.05，之后无加成
+      recencyBoost = days <= 1 ? 1.3 : days <= 3 ? 1.15 : days <= 7 ? 1.05 : 1.0;
+      combinedScore = item._rrf * decay * importance * novelty * wmBoost * recencyBoost;
+    }
+    return { ...item, _baseRrf: baseRelevance, _accessCount: accessCount, _rrf: combinedScore, _decay: decay, _importance: importance, _novelty: novelty, _daysAgo: Math.round(days), _wmBoost: wmBoost, _recencyBoost: recencyBoost };
   })
   .filter(item => item._rrf >= MIN_COMBINED_SCORE)
   .sort((a, b) => b._rrf - a._rrf);
 
-  // 直接取 top-N，不强制保留向量结果（让质量说话，不做多样性配额）
-  const finalResults = decayed.slice(0, limit);
+  // 双轨混排：ACT-R 开启且非常规精确事实时，固定留 1 席给低激活（access_count<=1）且满足相关性门槛的孤岛记忆
+  let finalResults;
+  const allowBlindBox = useActr && options?.blindBox !== false && intent !== 'fact' && limit >= 3;
+  if (allowBlindBox && decayed.length > limit) {
+    const mainPool = decayed.slice(0, limit - 1);
+    const mainKeys = new Set(mainPool.map(r => `${r.source_table}-${r.id}`));
+    const rng = typeof options?.rng === 'function' ? options.rng : Math.random;
+    const islands = decayed
+      .filter(r => !mainKeys.has(`${r.source_table}-${r.id}`) && (r._accessCount || 0) <= actr.ISLAND_MAX_ACCESS_COUNT)
+      .map(r => ({
+        row: r,
+        islandScore: (r._baseRrf || r._rrf) * (1 + (Number(rng()) || 0) * actr.ISLAND_NOISE_SIGMA),
+      }))
+      .sort((a, b) => b.islandScore - a.islandScore);
+    finalResults = islands.length ? [...mainPool, { ...islands[0].row, _isBlindBox: true }] : decayed.slice(0, limit);
+  } else {
+    finalResults = decayed.slice(0, limit);
+  }
 
-  // 随机浮现（Ombre Brain 启发）：检索结果太少时，偶尔「突然想起」无关的旧事
-  // 让从未被召回过的记忆也有机会浮出水面，模拟真人没来由的联想
-  if (finalResults.length < 3 && Math.random() < 0.4) {
+  // 随机浮现（仅在 ACT-R 未开启时保留旧无语境随机抽卡；ACT-R 开启后必须满足语境相关度门槛）
+  if (!useActr && options?.blindBox !== false && finalResults.length < 3 && Math.random() < 0.4) {
     try {
       const db = getDb();
       const floatCount = Math.min(3 - finalResults.length, 3);
@@ -566,10 +625,11 @@ function formatHybridContext(fragments) {
   if (!fragments || fragments.length === 0) return null;
 
   const db = getDb();
-  const incRead = db.prepare("UPDATE memory_fragments SET read_count = COALESCE(read_count, 0) + 1, last_accessed_at = datetime('now') WHERE id = ?");
-  const touchMemory = db.prepare("UPDATE memories SET last_accessed_at = datetime('now') WHERE id = ?");
+  const actrAccounting = require('./memoryActivation').accountingEnabled(db);
+  const incRead = !actrAccounting ? db.prepare("UPDATE memory_fragments SET read_count = COALESCE(read_count, 0) + 1, last_accessed_at = datetime('now') WHERE id = ?") : null;
+  const touchMemory = !actrAccounting ? db.prepare("UPDATE memories SET last_accessed_at = datetime('now') WHERE id = ?") : null;
 
-  // v5.5: 先处理全部碎片（日志+解密+read_count），同时收集 entity 归属
+  // v5.5: 先处理全部碎片（日志+解密），开启 ACT-R 时禁止被动塞入递增 read_count
   const processed = [];
   for (const f of fragments) {
     const permission = computePermission(f);
@@ -589,9 +649,9 @@ function formatHybridContext(fragments) {
     console.log(`Hybrid命中: [#${f.id}/${f.source_table}] ${srcTag} ew=${ew} ${daysStr} [${permission}] ${preview}...`);
 
     if (f.source_table === 'fragment') {
-      try { incRead.run(f.id); } catch (e) { console.error(`Librarian: read_count更新失败 #${f.id}:`, e.message); }
+      if (incRead) { try { incRead.run(f.id); } catch (e) { console.error(`Librarian: read_count更新失败 #${f.id}:`, e.message); } }
     } else if (f.source_table === 'memory') {
-      try { touchMemory.run(f.id); } catch (e) { console.error(`Librarian: last_accessed更新失败 #${f.id}:`, e.message); }
+      if (touchMemory) { try { touchMemory.run(f.id); } catch (e) { console.error(`Librarian: last_accessed更新失败 #${f.id}:`, e.message); } }
       try { f.content = encryption.decrypt(f.content); } catch (_) {}
     }
 

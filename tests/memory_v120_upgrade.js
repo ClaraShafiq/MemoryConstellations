@@ -81,8 +81,8 @@ if (process.env.MEMORY_V124_SEED === '1') {
         VALUES(?,'facts','profile-hash-preserved',1,?,?,'structured_reviewer','objective_reviewer',NULL,?)`)
         .run(entityId, protocol.encrypt('Keeps a cedar notebook.'), JSON.stringify([claim.id]), Date.now());
 
-    db.prepare('DELETE FROM schema_version WHERE version IN(125,126,127,128)').run();
-    for (const t of ['memory_possessions','memory_event_threads','memory_story_members','memory_story_threads',
+    db.prepare('DELETE FROM schema_version WHERE version IN(125,126,127,128,129)').run();
+    for (const t of ['memory_activation_stats','memory_possessions','memory_event_threads','memory_story_members','memory_story_threads',
         'memory_collection_vectors','memory_collection_state_events','memory_collection_memberships',
         'memory_collection_items','memory_collections','memory_working_items']) {
         db.exec(`DROP TABLE IF EXISTS ${t}`);
@@ -104,7 +104,7 @@ if (seeded.status !== 0) {
 
 const db = require('../database').initDatabase();
 const protocol = require('../services/memoryProtocol');
-assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 128);
+assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 129);
 for (const table of ['memory_claims', 'memory_claim_sources', 'memory_claim_duties',
     'memory_claim_reviews', 'memory_claim_review_passes', 'memory_claim_recoveries']) {
     assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table), undefined);

@@ -136,7 +136,20 @@ Classification 与后续 Node Review 继承原 job priority。来源变化或不
 3. 消费：`memoryReadMode.get()` 每次确认 release 仍 ready；若 requested=verified 但门禁失效，则 effective=`blocked`，读取接口 fail-closed；
 4. `rollback`：只有显式 rollback 才恢复 legacy，不删除现代发布历史。
 
-`memoryChatPacket.js` 最终生成有长度上限并带 revision/input hash 的注入包。`/api/recall` 对 SQL 与向量各自扩展候选，再用 reciprocal-rank fusion 统一排序；语义候选不再因 SQL 先占满 limit 被整体否决。仅在查询没有明确数字日期时使用很小的 90 天半衰期新鲜度加分。向量默认最多等待 600ms，可配置在 100–5000ms；不可达时仍返回 SQL 候选。maintenance running 只描述写入链；只有有效 read mode 为 verified 才表示聊天消费者正在读取现代发布物。
+`memoryChatPacket.js` 最终生成有长度上限并带 revision/input hash 的注入包。`/api/recall` 对 SQL 与向量各自扩展候选，再用 ACT-R 激活度（Fan Effect + 基础激活度幂律衰减 + 孤岛盲盒双轨混排）与 reciprocal-rank fusion 统一排序；语义候选不再因 SQL 先占满 limit 被整体否决。向量默认最多等待 600ms，可配置在 100–5000ms；不可达时仍返回 SQL 候选。maintenance running 只描述写入链；只有有效 read mode 为 verified 才表示聊天消费者正在读取现代发布物。
+
+## ACT-R 记忆激活与双轨混排（v129）
+
+`memoryActivation.js` 把认知心理学 ACT-R 的联想扇形效应（Fan Effect）与基础激活度（Base-Level Activation）接入 `memorySearchProjection.js` 与 `librarian.js`：
+
+1. **状态隔离**：激活账本独立存储在 `memory_activation_stats`（`kind`, `object_id`, `access_count`, `recent_timestamps_json` 定长 10 个时间戳, `last_activated_at`, `last_activation_source`），不修改权威发布内容、revision 或 input hash，只读维护 Worker 不感知也不会因激活统计而重建投影。
+2. **扇形效应（Fan Effect）**：词元权重按 `0.25 + 4.25 * (max(0.05, s_max - ln(1 + df)) / s_max)^1.6` 压制高频泛词，实体权重按 `1 / (1 + 0.65 * ln(1 + fan))` 削弱中心泛化实体的联想辐射，让稀有专属词与低频实体主导联想推力。
+3. **幂律间隔衰减与近因归一化**：按 `B(m) = ln(birth_anchor * t_birth^-0.5 + sum(t_i^-0.5) + Petrov_tail)` 计算基础激活，通过 Sigmoid 映射到 `A_norm ∈ [0, 1]`，并以有界乘法 `R(m) * (1 + gamma * A_norm)` 调制相关性分，取代会与 `B(m)` 诞生先验叠加的独立加性时间加分（显式日期/时间查询时仍保留精确时间优先）。
+4. **切断复读机马太效应（双零开销记账点）**：
+   - 自动浮现（`POST /api/recall`、`formatHybridContext`、`formatForContext`）只读取排序，**绝不递增** `access_count` 或写入激活时间戳；
+   - **记账点 A**：Companion 主动调用 `recall_memory` / `browse_memories` 命中返回条目时记录有效激活（同条目 30 分钟冷却防刷）；
+   - **记账点 B**：`POST /api/recall` 在内存会话缓存本次注入的自动回忆候选；当 `POST /api/messages` 写入 AI 回复或显式调用 `POST /api/recall/confirm` 时，先做毫秒级低扇形稀有词指纹匹配，未直接命中再在 `setImmediate` 后台把回复按自然段/长句切分（过滤短语气词），与未命中候选通过本地 `/embed_batch` 取分段最大余弦相似度 `>= 0.75` 时记录一次真实引用激活。
+5. **孤岛盲盒双轨混排与回滚开关**：常规对话轮次固定保留 1 个低激活席位（`access_count <= 1` 且满足基本相关门槛，叠加少量高斯噪声）；遇到显式日期查询或严格字符预算仅剩 1 席时自动让渡给主席位精确命中。`user_settings.memory_actr_mode` 支持 `'off' | 'shadow' | 'on'`（v129 迁移默认 `'on'`）以便随时回滚。
 
 ## 派生状态健康与确定性修复
 

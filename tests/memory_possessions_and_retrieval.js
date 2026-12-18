@@ -21,7 +21,7 @@ async function main() {
         const policy = require('../services/memoryCodexReviewPolicy');
         const runner = require('../services/memoryMaintenanceRunner');
 
-        assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 128);
+        assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 129);
         db.prepare("INSERT INTO chats(id,name) VALUES(1,'Fictional Equipment Lab')").run();
         let minute = 0;
         async function observe(content, body, quote) {
@@ -123,7 +123,7 @@ async function main() {
         assert.equal(recall.vectorTimeoutMs('10'), 100);
         assert.equal(recall.vectorTimeoutMs('9000'), 5000);
 
-        console.log(JSON.stringify({ ok: true, schema: 128, exclusive_slot: true,
+        console.log(JSON.stringify({ ok: true, schema: 129, exclusive_slot: true,
             stale_source_rejected: true, semantic_fusion: true }));
     } finally {
         db.close();

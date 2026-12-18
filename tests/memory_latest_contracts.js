@@ -18,7 +18,7 @@ async function main() {
         const classification = require('../services/memoryClassification');
         const evidence = require('../services/memoryEvidenceResolution');
 
-        assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 128);
+        assert.equal(db.prepare('SELECT MAX(version) version FROM schema_version').get().version, 129);
         for (const table of ['memory_claims', 'memory_claim_sources', 'memory_claim_duties',
             'memory_claim_reviews', 'memory_claim_review_passes', 'memory_claim_recoveries']) {
             assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table), undefined);

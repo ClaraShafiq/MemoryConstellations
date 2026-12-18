@@ -119,18 +119,46 @@ function refreshPossession(db, possessionId) {
 }
 
 function search(db, query, limit = 8, { kinds = null } = {}) {
-    const terms = String(query || '').normalize('NFKC').toLocaleLowerCase().split(/\s+/).filter(Boolean);
-    if (!terms.length) return [];
+    const rawQuery = String(query || '').normalize('NFKC').trim();
+    if (!rawQuery) return [];
+    const spaceTerms = rawQuery.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const actr = require('./memoryActivation');
+    const useFan = actr.rankingEnabled(db);
+    const fanTerms = actr.extractTerms(rawQuery);
+    const allTerms = [...new Set([...spaceTerms, ...fanTerms])];
+    if (!allTerms.length) return [];
+
     const kindList = Array.isArray(kinds) && kinds.length
         ? kinds.map(k => String(k || '').trim()).filter(Boolean)
         : null;
     const whereSql = kindList ? `WHERE target_type IN (${kindList.map(() => '?').join(',')})` : '';
     const params = kindList || [];
-    return db.prepare(`SELECT * FROM memory_search_projection ${whereSql} ORDER BY updated_at DESC LIMIT 500`).all(...params)
+    const rows = db.prepare(`SELECT * FROM memory_search_projection ${whereSql} ORDER BY updated_at DESC LIMIT 500`).all(...params)
         .filter(row => policy.projectionCurrent(db, row))
-        .map(row => ({ ...row, text: protocol.decrypt(row.text_enc), metadata: JSON.parse(row.metadata_json) }))
-        .map(row => ({ ...row, score: terms.reduce((n, term) => n + (row.text.toLocaleLowerCase().includes(term) ? 1 : 0), 0) }))
-        .filter(row => row.score > 0).sort((a, b) => b.score - a.score || b.updated_at - a.updated_at)
+        .map(row => ({ ...row, text: protocol.decrypt(row.text_enc), metadata: JSON.parse(row.metadata_json) }));
+
+    if (!rows.length) return [];
+    const stats = useFan && fanTerms.length
+        ? actr.computeDocTermStats(rows.map(r => r.text), fanTerms)
+        : null;
+    const weights = stats
+        ? Object.fromEntries(fanTerms.map(t => [t, actr.termFanWeight(stats.frequencies[t] || 0, stats.documents)]))
+        : null;
+
+    return rows.map(row => {
+        const lower = row.text.toLocaleLowerCase();
+        const phraseScore = spaceTerms.reduce((n, term) => n + (lower.includes(term) ? 1 : 0), 0);
+        let fanScore = 0;
+        if (weights) {
+            for (const term of fanTerms) {
+                if (lower.includes(term)) fanScore += weights[term] || 0;
+            }
+        }
+        const score = useFan ? (fanScore + phraseScore * 0.5) : phraseScore;
+        return { ...row, score, _fanLexical: fanScore };
+    })
+        .filter(row => row.score > 0)
+        .sort((a, b) => b.score - a.score || b.updated_at - a.updated_at)
         .slice(0, Math.max(1, Math.min(Number(limit) || 8, 60)));
 }
 
@@ -171,7 +199,13 @@ function hasExplicitDate(query) {
     return /(?:^|\D)(?:19|20)\d{2}(?:\D|$)|\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?/.test(String(query || ''));
 }
 
-function fuse(sqlRows, vectorRows, limit = 8, { query = '', now = Date.now() } = {}) {
+function isPreciseFactQuery(query) {
+    return /(?:多少|多少钱|几号|哪天|几点|地址|电话|评分|几分)/.test(String(query || ''));
+}
+
+function fuse(sqlRows, vectorRows, limit = 8, { query = '', now = Date.now(), db = null, blindBox = true, rng = Math.random } = {}) {
+    const actr = require('./memoryActivation');
+    const actrOn = db ? actr.rankingEnabled(db) : false;
     const byKey = new Map();
     const add = (row, channel, rank, weight) => {
         if (!row?.projection_key) return;
@@ -182,16 +216,71 @@ function fuse(sqlRows, vectorRows, limit = 8, { query = '', now = Date.now() } =
     };
     (sqlRows || []).forEach((row, index) => add(row, 'lexical', index + 1, 1));
     (vectorRows || []).forEach((row, index) => add(row, 'semantic', index + 1, 1.2));
-    if (!hasExplicitDate(query)) {
+
+    const safeLimit = Math.max(1, Math.min(Number(limit) || 8, 20));
+    const candidates = [...byKey.values()];
+
+    if (actrOn) {
+        const fanTerms = actr.extractTerms(query);
+        const fanStats = fanTerms.length
+            ? actr.computeDocTermStats(candidates.map(c => c.text || ''), fanTerms)
+            : null;
+        const fanWeights = fanStats
+            ? Object.fromEntries(fanTerms.map(t => [t, actr.termFanWeight(fanStats.frequencies[t] || 0, fanStats.documents)]))
+            : null;
+        const activationMap = actr.loadActivationMap(db, candidates);
+        const historical = hasExplicitDate(query);
+
+        for (const item of candidates) {
+            const baseRrf = item.fusion_score;
+            let fanBoost = 0;
+            if (fanWeights && item.text) {
+                const lower = String(item.text).toLocaleLowerCase();
+                for (const t of fanTerms) {
+                    if (lower.includes(t)) fanBoost += (fanWeights[t] || 0) * 0.0005;
+                }
+            }
+            const stat = item._actrStat || activationMap.get(`${item.target_type}:${item.target_id}`) || null;
+            const createdAt = materialTime(item) || item.updated_at;
+            const actrInfo = actr.scoreActivationForItem(stat, createdAt, { nowMs: now });
+            const mult = historical
+                ? (actrInfo.accessCount > 0 ? 1 + 0.25 * actrInfo.norm : 1)
+                : actrInfo.multiplier;
+            item._baseRelevance = baseRrf + fanBoost;
+            item._accessCount = actrInfo.accessCount;
+            item.fusion_score = item._baseRelevance * mult;
+        }
+    } else if (!hasExplicitDate(query)) {
         const halfLife = 90 * 24 * 60 * 60 * 1000;
-        for (const item of byKey.values()) {
+        for (const item of candidates) {
             const at = materialTime(item);
             if (at !== null) item.fusion_score += 0.0002 * (2 ** (-Math.max(0, now - at) / halfLife));
         }
     }
-    return [...byKey.values()].sort((a, b) => b.fusion_score - a.fusion_score
-        || Number(b.updated_at) - Number(a.updated_at) || a.projection_key.localeCompare(b.projection_key))
-        .slice(0, Math.max(1, Math.min(Number(limit) || 8, 20)));
+
+    candidates.sort((a, b) => b.fusion_score - a.fusion_score
+        || Number(b.updated_at) - Number(a.updated_at) || a.projection_key.localeCompare(b.projection_key));
+
+    const allowBlindBox = actrOn && blindBox && !hasExplicitDate(query) && !isPreciseFactQuery(query) && safeLimit >= 3 && candidates.length > safeLimit;
+    if (!allowBlindBox) {
+        return candidates.slice(0, safeLimit);
+    }
+
+    const mainPool = candidates.slice(0, safeLimit - 1);
+    const mainKeys = new Set(mainPool.map(item => item.projection_key));
+    const islands = candidates
+        .filter(item => !mainKeys.has(item.projection_key)
+            && item.target_type !== 'profile'
+            && (item._accessCount || 0) <= actr.ISLAND_MAX_ACCESS_COUNT
+            && (item._baseRelevance || item.fusion_score) > 0)
+        .map(item => ({
+            item,
+            islandScore: (item._baseRelevance || item.fusion_score) * (1 + (Number(rng()) || 0) * actr.ISLAND_NOISE_SIGMA),
+        }))
+        .sort((a, b) => b.islandScore - a.islandScore);
+
+    if (!islands.length) return candidates.slice(0, safeLimit);
+    return [...mainPool, { ...islands[0].item, _isBlindBox: true }];
 }
 
 module.exports = { SCHEMA, put, remove, refreshClaim, refreshEpisode, refreshSaga, refreshProfile,

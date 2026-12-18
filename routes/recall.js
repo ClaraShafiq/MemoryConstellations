@@ -18,6 +18,7 @@ const verifiedSearch = require('../services/memorySearchProjection');
 const chatPacket = require('../services/memoryChatPacket');
 const verifiedVectors = require('../services/memoryVectorProjection');
 const continuity = require('../services/memoryContinuity');
+const activation = require('../services/memoryActivation');
 const router = express.Router();
 
 function vectorTimeoutMs(value = process.env.MEMORY_VECTOR_QUERY_TIMEOUT_MS) {
@@ -37,7 +38,7 @@ async function within(promise, timeoutMs) {
 }
 
 router.post('/recall', async (req, res) => {
-    const { query, limit } = req.body || {};
+    const { query, limit, chat_id } = req.body || {};
     const q = String(query || '').trim();
     if (!q) {
         return res.status(400).json({ success: false, error: '需提供 query（检索关键词或短句）' });
@@ -45,6 +46,7 @@ router.post('/recall', async (req, res) => {
 
     try {
         const n = Math.min(parseInt(limit, 10) || 8, 20);
+        const chatId = Number.isSafeInteger(Number(chat_id)) && Number(chat_id) > 0 ? Number(chat_id) : 1;
         const db = getDb();
         const mode = readMode.get(db);
         if (mode === 'blocked') {
@@ -59,13 +61,15 @@ router.post('/recall', async (req, res) => {
                 const timeoutMs = vectorTimeoutMs();
                 const sqlRows = verifiedSearch.search(db, q, candidates);
                 const vectorRows = await within(verifiedVectors.query(db, q, candidates).catch(() => []), timeoutMs);
-                const rows = verifiedSearch.fuse(sqlRows, vectorRows, n, { query: q });
+                const rows = verifiedSearch.fuse(sqlRows, vectorRows, n, { query: q, db, blindBox: true });
                 const packet = chatPacket.build(rows);
                 const cont = continuity.recallContext(db, q, { tokenBudget: 520 });
                 const baseFormatted = chatPacket.format(packet);
                 const formatted = cont.text ? `${baseFormatted}\n\n${cont.text}`.trim() : baseFormatted;
+                const autoRecallCandidates = packet.units.map(u => ({ kind: u.type, id: u.id, text: u.text }));
+                activation.registerRecallSession(db, { chatId, candidates: autoRecallCandidates });
                 return res.json({ success: true, query: q, count: packet.units.length,
-                    formatted, packet, continuity: cont,
+                    formatted, packet, continuity: cont, auto_recall_candidates: autoRecallCandidates,
                     retrieval: { strategy: 'reciprocal_rank_fusion', vector_timeout_ms: timeoutMs } });
             } finally {
                 gate.release(db, lease.token);
@@ -79,16 +83,51 @@ router.post('/recall', async (req, res) => {
             : '记忆库中没有找到相关记忆。';
         if (cont.text) formatted += `\n\n${cont.text}`;
 
+        const autoRecallCandidates = memories.map(m => ({
+            kind: m.source_table === 'memory' ? 'memory' : 'fragment',
+            id: m.id,
+            text: String(m.content || ''),
+        })).filter(c => c.id > 0 && c.text);
+        activation.registerRecallSession(db, { chatId, candidates: autoRecallCandidates });
+
         res.json({
             success: true,
             query: q,
             count: memories.length,
             continuity: cont,
+            auto_recall_candidates: autoRecallCandidates,
             formatted,
         });
     } catch (e) {
         console.error('[recall] 检索失败:', e.message);
         res.status(500).json({ success: false, error: e.message });
+    }
+});
+
+// 可选显式回复确认接口：供外部聊天宿主持有回复文本时主动触发零开销指纹与分段向量核验
+router.post('/recall/confirm', (req, res) => {
+    const { chat_id, reply_text, candidates } = req.body || {};
+    const replyText = String(reply_text || '').trim();
+    if (!replyText) {
+        return res.status(400).json({ success: false, error: '需提供 reply_text' });
+    }
+    try {
+        const db = getDb();
+        const chatId = Number.isSafeInteger(Number(chat_id)) && Number(chat_id) > 0 ? Number(chat_id) : 1;
+        const list = Array.isArray(candidates) && candidates.length
+            ? candidates
+            : activation.consumeRecallSession(db, { chatId });
+        const result = activation.evaluateTurnReply(db, { candidates: list, replyText });
+        return res.json({
+            success: true,
+            chat_id: chatId,
+            evaluated: list.length,
+            fingerprint_hits: result.fingerprintHits,
+            async_vector_scheduled: result.asyncScheduled,
+        });
+    } catch (e) {
+        console.error('[recall/confirm] 核验失败:', e.message);
+        return res.status(500).json({ success: false, error: e.message });
     }
 });
 
