@@ -74,6 +74,7 @@ Open `http://127.0.0.1:3000/memory.html` after startup. Run `npm run doctor` any
 - [Troubleshooting (docs/TROUBLESHOOTING.md)](docs/TROUBLESHOOTING.md)
 - [Porting Status (docs/PORTING_STATUS.md)](docs/PORTING_STATUS.md)
 - [Known Engineering Pitfalls (docs/MEMORY_PITFALLS.md)](docs/MEMORY_PITFALLS.md)
+- [Contributors & Attribution (CONTRIBUTORS.md)](CONTRIBUTORS.md)
 
 ---
 

@@ -74,6 +74,7 @@ npm start
 - [故障排查 (docs/TROUBLESHOOTING.md)](docs/TROUBLESHOOTING.md)
 - [同步与移植状态 (docs/PORTING_STATUS.md)](docs/PORTING_STATUS.md)
 - [常见工程陷阱 (docs/MEMORY_PITFALLS.md)](docs/MEMORY_PITFALLS.md)
+- [贡献者与署名说明 (CONTRIBUTORS.md)](CONTRIBUTORS.md)
 
 ---
 
