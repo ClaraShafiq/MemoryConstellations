@@ -37,6 +37,9 @@ function availability(db, claimId) {
         || claim.attribution_state !== 'supported') {
         return { available: false, reason: 'classification_no_supported_claims' };
     }
+    // duty=unresolved (e.g. memory_type=reflection) is never readable and can never pass
+    // node_review, so it must not be classified or turned into node_review jobs.
+    if (!protocol.eligible(db, claim.id)) return { available: false, reason: 'classification_claim_not_eligible' };
     return { available: true, claim };
 }
 

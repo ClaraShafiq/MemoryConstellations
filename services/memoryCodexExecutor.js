@@ -130,6 +130,11 @@ async function runLeased(db, stage, backend, { limit = 10, priorityBand = 'curre
                     continue;
                 }
             }
+            if (stage === 'node_review' && !protocol.eligible(db, job.target_id)) {
+                protocol.finishJob(db, job, 'skipped', 'node_review_claim_not_eligible');
+                results.push({ job_id: job.id, status: 'skipped', error: 'node_review_claim_not_eligible' });
+                continue;
+            }
             require('./memoryModelBudget').reserve(db, 'maintenance');
             const action = await backend.propose(await enrichedSnapshotForJob(db, job, { discoveryOptions }));
             policy.validate(action);
